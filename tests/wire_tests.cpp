@@ -46,11 +46,13 @@ int main() {
     CHECK(decoder.remaining() == 0);
 
     static_assert(transport::kAbiMajor == 2);
-    static_assert(transport::kAbiMinor == 1);
+    static_assert(transport::kAbiMinor == 2);
     static_assert(transport::kMaximumMessageSize == 64U * 1024U);
     static_assert(sizeof(transport::RequestHeader) == 16);
     static_assert(sizeof(transport::ResponseHeader) == 16);
     static_assert(sizeof(wire::TextEventPayload) == 32);
+    static_assert(sizeof(wire::TextInputRequestHeader) == 28);
+    static_assert(sizeof(wire::TextCompositionEventHeader) == 60);
     static_assert(sizeof(wire::MouseEventPayloadV2) == 76);
     static_assert(sizeof(wire::PointerPolicyPayload) == 8);
     static_assert(sizeof(wire::ObservedVpadState) == 60);

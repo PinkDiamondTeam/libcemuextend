@@ -6,6 +6,8 @@ ABI 2はCemu所有のcopy transportだけを使います。共有Header、Ring�
 
 ABI 2.1では、既存のMouseV2 payloadサイズを維持したままRaw Mouse相対移動フラグを追加し、UTF-32 TextイベントとRaw Mouseの選択ポリシーを追加しました。2.1クライアントは2.0ホストへ接続せず、必要な入力機能がない構成を明示的に`AbiMismatch`として扱います。
 
+ABI 2.2では、ゲスト上の入力欄とホストOSのIMEセッションを結ぶ`InputSetTextInput`と`TextComposition`イベントを追加しました。入力欄の現在値、文字数上限、キャレット位置をホストへ渡し、確定文字列と変換中文字列をUTF-8でゲストへ返せます。2.2クライアントは2.1以前のホストを`AbiMismatch`として扱います。
+
 `InputInjectMapped`の`ObservedVpadState::flags`には
 `MappedInputFlag::ReplacePhysical`を指定できます。有効な注入が存在する間は、
 Cemuの通常コントローラープロファイルから来るVPADボタンと左右スティックを

@@ -52,6 +52,7 @@ enum class InputOperation : std::uint16_t {
     InjectMapped = 2,
     GetObserved = 3,
     GetHostMouse = 4,
+    SetTextInput = 5,
 };
 
 enum class InputEvent : std::uint16_t {
@@ -60,6 +61,13 @@ enum class InputEvent : std::uint16_t {
     Controller = 3,
     MouseV2 = 4,
     Text = 5,
+    TextComposition = 6,
+};
+
+enum class TextInputFlag : std::uint8_t {
+    None = 0,
+    Active = 1U << 0,
+    Multiline = 1U << 1,
 };
 
 enum class InputState : std::uint16_t {
@@ -210,6 +218,31 @@ struct TextEventPayload {
     std::array<std::byte, 3> reserved{};
 };
 
+struct TextInputRequestHeader {
+    Be32 requestId;
+    Be32 maximumLength;
+    BeI32 caretX;
+    BeI32 caretY;
+    BeI32 lineHeight;
+    Be32 textBytes;
+    std::uint8_t flags{};
+    std::array<std::byte, 3> reserved{};
+};
+
+struct TextCompositionEventHeader {
+    EventIdentity identity;
+    Be32 requestId;
+    Be32 revision;
+    Be32 committedBytes;
+    Be32 preeditBytes;
+    Be32 preeditStart;
+    Be32 preeditCursor;
+    Be32 selectionStart;
+    Be32 selectionEnd;
+    std::uint8_t flags{};
+    std::array<std::byte, 3> reserved{};
+};
+
 struct MouseEventPayload {
     EventIdentity identity;
     BeI32 deltaX;
@@ -353,6 +386,8 @@ static_assert(sizeof(BeFloat) == 4);
 static_assert(sizeof(EventIdentity) == 24);
 static_assert(sizeof(KeyboardEventPayload) == 28);
 static_assert(sizeof(TextEventPayload) == 32);
+static_assert(sizeof(TextInputRequestHeader) == 28);
+static_assert(sizeof(TextCompositionEventHeader) == 60);
 static_assert(sizeof(MouseEventPayload) == 44);
 static_assert(sizeof(MouseEventPayloadV2) == 76);
 static_assert(sizeof(PointerPolicyPayload) == 8);
@@ -368,6 +403,8 @@ static_assert(IsWireType<BeFloat>);
 static_assert(IsWireType<EventIdentity>);
 static_assert(IsWireType<KeyboardEventPayload>);
 static_assert(IsWireType<TextEventPayload>);
+static_assert(IsWireType<TextInputRequestHeader>);
+static_assert(IsWireType<TextCompositionEventHeader>);
 static_assert(IsWireType<MouseEventPayload>);
 static_assert(IsWireType<MouseEventPayloadV2>);
 static_assert(IsWireType<PointerPolicyPayload>);

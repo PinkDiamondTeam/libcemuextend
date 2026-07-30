@@ -135,6 +135,9 @@ public:
     [[nodiscard]] wire::Error InputGetObserved(std::uint8_t channel,
                                                ResponseCallback callback);
     [[nodiscard]] wire::Error InputGetHostMouse(ResponseCallback callback);
+    [[nodiscard]] wire::Error InputSetTextInput(
+        const wire::TextInputRequestHeader& header,
+        std::string_view initialText, ResponseCallback callback);
     [[nodiscard]] wire::Error Log(wire::LogLevel level, std::string_view message,
                                   ResponseCallback callback = {});
     [[nodiscard]] wire::Error ConfigurationGet(std::string_view key, ResponseCallback callback);

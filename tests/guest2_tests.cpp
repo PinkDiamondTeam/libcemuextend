@@ -32,7 +32,19 @@ struct MockHost {
 } gHost;
 
 std::int32_t Query(std::uint32_t query, void* output, std::uint32_t size) {
-    if (query != static_cast<std::uint32_t>(transport::Query::Info) || size < sizeof(transport::Info))
+    if (query == static_cast<std::uint32_t>(transport::Query::MemoryLayout)) {
+        if (size < sizeof(transport::MemoryLayout))
+            return static_cast<std::int32_t>(wire::Error::InvalidArgument);
+        transport::MemoryLayout layout{};
+        layout.mem2Base = 0x10000000;
+        layout.mem2End = 0x60000000;
+        layout.mappedMemoryBase = 0x60000000;
+        layout.mappedMemoryEnd = 0xa0000000;
+        std::memcpy(output, &layout, sizeof(layout));
+        return 0;
+    }
+    if (query != static_cast<std::uint32_t>(transport::Query::Info) ||
+        size < sizeof(transport::Info))
         return static_cast<std::int32_t>(wire::Error::InvalidArgument);
     transport::Info info{};
     info.abiMajor = transport::kAbiMajor;
@@ -44,7 +56,8 @@ std::int32_t Query(std::uint32_t query, void* output, std::uint32_t size) {
     info.features = static_cast<std::uint64_t>(transport::Feature::CopyTransport) |
         static_cast<std::uint64_t>(transport::Feature::Cancellation) |
         static_cast<std::uint64_t>(transport::Feature::Pagination) |
-        static_cast<std::uint64_t>(transport::Feature::PermissionRevocation);
+        static_cast<std::uint64_t>(transport::Feature::PermissionRevocation) |
+        static_cast<std::uint64_t>(transport::Feature::MemoryLayoutQuery);
     info.coreServiceVersion = 1;
     std::memcpy(output, &info, sizeof(info));
     return 0;
@@ -329,6 +342,15 @@ void TestPointerGuestMethods() {
     client.Shutdown();
 }
 
+void TestMemoryLayoutQuery() {
+    guest::MemoryLayout layout{};
+    CHECK(guest::QueryMemoryLayout(layout) == wire::Error::Ok);
+    CHECK(layout.mem2Base == 0x10000000);
+    CHECK(layout.mem2End == 0x60000000);
+    CHECK(layout.mappedMemoryBase == 0x60000000);
+    CHECK(layout.mappedMemoryEnd == 0xa0000000);
+}
+
 } // namespace
 
 int main() {
@@ -339,5 +361,6 @@ int main() {
     TestDispatchBudget();
     TestThrowingCallbackDoesNotSkipShutdownCompletion();
     TestPointerGuestMethods();
+    TestMemoryLayoutQuery();
     return 0;
 }

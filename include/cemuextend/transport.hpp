@@ -9,20 +9,22 @@
 namespace cemuextend::transport {
 
 constexpr std::uint16_t kAbiMajor = 2;
-// ABI 2.2 adds host-native IME sessions and composition/preedit events.
-constexpr std::uint16_t kAbiMinor = 2;
+// ABI 2.3 adds the title memory-layout query used to verify declarative MEM2
+// expansion requests.
+constexpr std::uint16_t kAbiMinor = 3;
 constexpr std::uint32_t kMaximumMessageSize = 64U * 1024U;
 constexpr std::uint32_t kMaximumResponseQueue = 256;
 constexpr std::uint32_t kMaximumPageEntries = 128;
 constexpr std::uint16_t kOperationVersion = 1;
 
-enum class Query : std::uint32_t { Info = 1 };
+enum class Query : std::uint32_t { Info = 1, MemoryLayout = 2 };
 
 enum class Feature : std::uint64_t {
     CopyTransport = 1ULL << 0U,
     Cancellation = 1ULL << 1U,
     Pagination = 1ULL << 2U,
     PermissionRevocation = 1ULL << 3U,
+    MemoryLayoutQuery = 1ULL << 4U,
 };
 
 constexpr std::uint64_t operator|(Feature left, Feature right) noexcept {
@@ -44,6 +46,15 @@ struct Info {
 };
 static_assert(sizeof(Info) == 64);
 static_assert(wire::IsWireType<Info>);
+
+struct MemoryLayout {
+    wire::Be32 mem2Base;
+    wire::Be32 mem2End;
+    wire::Be32 mappedMemoryBase;
+    wire::Be32 mappedMemoryEnd;
+};
+static_assert(sizeof(MemoryLayout) == 16);
+static_assert(wire::IsWireType<MemoryLayout>);
 
 struct OpenOptions {
     wire::Be16 abiMajor;

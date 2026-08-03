@@ -81,6 +81,24 @@ PlatformCallbacks GetPlatform() noexcept {
     return gPlatform;
 }
 
+wire::Error QueryMemoryLayout(MemoryLayout& output) noexcept {
+    output = {};
+    if (!gPlatformConfigured.load(std::memory_order_acquire))
+        return wire::Error::Unavailable;
+    const auto platform = GetPlatform();
+    if (!platform.query)
+        return wire::Error::Unavailable;
+    transport::MemoryLayout encoded{};
+    const auto result = static_cast<wire::Error>(platform.query(
+        static_cast<std::uint32_t>(transport::Query::MemoryLayout),
+        &encoded, sizeof(encoded)));
+    if (result != wire::Error::Ok)
+        return result;
+    output = {encoded.mem2Base.get(), encoded.mem2End.get(),
+              encoded.mappedMemoryBase.get(), encoded.mappedMemoryEnd.get()};
+    return wire::Error::Ok;
+}
+
 bool ConfigureTrustedCafePlatform(OSDynLoadAcquire acquire, OSDynLoadFindExport findExport,
                                   PlatformCallbacks::MonotonicTimeNs monotonicTimeNs) noexcept {
     if (!acquire || !findExport || !monotonicTimeNs)
@@ -201,7 +219,8 @@ wire::Error Client::Initialize(const InitializeOptions& options) {
     constexpr auto requiredFeatures = static_cast<std::uint64_t>(transport::Feature::CopyTransport) |
         static_cast<std::uint64_t>(transport::Feature::Cancellation) |
         static_cast<std::uint64_t>(transport::Feature::Pagination) |
-        static_cast<std::uint64_t>(transport::Feature::PermissionRevocation);
+        static_cast<std::uint64_t>(transport::Feature::PermissionRevocation) |
+        static_cast<std::uint64_t>(transport::Feature::MemoryLayoutQuery);
     if ((info.features.get() & requiredFeatures) != requiredFeatures)
         return wire::Error::AbiMismatch;
 

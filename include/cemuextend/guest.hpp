@@ -76,6 +76,17 @@ struct Statistics {
     std::uint64_t bytesCopied{};
 };
 
+struct MemoryLayout {
+    std::uint32_t mem2Base{};
+    std::uint32_t mem2End{};
+    std::uint32_t mappedMemoryBase{};
+    std::uint32_t mappedMemoryEnd{};
+};
+
+// Synchronous fixed-size query. ConfigurePlatform() or
+// ConfigureTrustedCafePlatform() must have succeeded first.
+[[nodiscard]] wire::Error QueryMemoryLayout(MemoryLayout& output) noexcept;
+
 using ResponseCallback = std::function<void(wire::Status, std::span<const std::byte>)>;
 using EventCallback = std::function<void(std::uint16_t operation, std::span<const std::byte>)>;
 

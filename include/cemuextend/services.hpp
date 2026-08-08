@@ -116,6 +116,22 @@ enum class WindowEvent : std::uint16_t { Changed = 1 };
 enum class WindowState : std::uint16_t { Snapshot = 1 };
 enum class CaptureOperation : std::uint16_t { Open = 1, Read = 2, Close = 3 };
 enum class DiagnosticsOperation : std::uint16_t { Get = 1 };
+
+// A host-side fetch. The host cannot answer a request that takes network time
+// inside the dispatch call, so a transfer is started, polled, and released --
+// the same shape the capture service uses for a frame it has to hand over in
+// pieces.
+enum class HttpOperation : std::uint16_t {
+    Start = 1,
+    Poll = 2,
+    Release = 3,
+};
+
+enum class HttpState : std::uint8_t {
+    Pending = 0,
+    Complete = 1,
+    Failed = 2,
+};
 enum class DiagnosticsState : std::uint16_t { Snapshot = 1 };
 
 enum class InputOrigin : std::uint8_t {
@@ -374,6 +390,37 @@ struct CaptureOpenResponse {
     Be32 chunkSize;
 };
 
+struct HttpStartRequest {
+    Be32 timeoutMs;
+    Be32 maximumBodyBytes;
+    Be32 urlBytes;
+    Be32 reserved{};
+};
+
+struct HttpStartResponse {
+    Be32 handle;
+    Be32 reserved{};
+};
+
+struct HttpPollRequest {
+    Be32 handle;
+    Be32 offset;
+    Be32 length;
+    Be32 reserved{};
+};
+
+// `status` is the HTTP status once state is Complete, and 0 otherwise.
+// `error` carries the wire Status the transfer failed with.
+struct HttpPollResponse {
+    Be32 handle;
+    Be32 bodyBytes;
+    Be32 chunkBytes;
+    BeI32 error;
+    Be16 status;
+    std::uint8_t state{};
+    std::byte reserved{};
+};
+
 struct FileStatPayload {
     Be64 size;
     Be64 modifiedTimeNs;
@@ -398,6 +445,10 @@ static_assert(sizeof(ObservedVpadState) == 60);
 static_assert(sizeof(WindowStatePayload) == 28);
 static_assert(sizeof(DiagnosticsPayload) == 72);
 static_assert(sizeof(CaptureOpenResponse) == 24);
+static_assert(sizeof(HttpStartRequest) == 16);
+static_assert(sizeof(HttpStartResponse) == 8);
+static_assert(sizeof(HttpPollRequest) == 16);
+static_assert(sizeof(HttpPollResponse) == 20);
 static_assert(sizeof(FileStatPayload) == 24);
 static_assert(IsWireType<BeFloat>);
 static_assert(IsWireType<EventIdentity>);
@@ -415,6 +466,10 @@ static_assert(IsWireType<ObservedVpadState>);
 static_assert(IsWireType<WindowStatePayload>);
 static_assert(IsWireType<DiagnosticsPayload>);
 static_assert(IsWireType<CaptureOpenResponse>);
+static_assert(IsWireType<HttpStartRequest>);
+static_assert(IsWireType<HttpStartResponse>);
+static_assert(IsWireType<HttpPollRequest>);
+static_assert(IsWireType<HttpPollResponse>);
 static_assert(IsWireType<FileStatPayload>);
 
 class Encoder {

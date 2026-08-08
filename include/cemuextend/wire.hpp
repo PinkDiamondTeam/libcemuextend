@@ -127,6 +127,7 @@ enum class ServiceId : std::uint16_t {
     Window = 7,
     Capture = 8,
     Diagnostics = 9,
+    Http = 10,
 };
 
 } // namespace cemuextend::wire

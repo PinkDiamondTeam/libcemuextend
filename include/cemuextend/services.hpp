@@ -117,6 +117,13 @@ enum class WindowState : std::uint16_t { Snapshot = 1 };
 enum class CaptureOperation : std::uint16_t { Open = 1, Read = 2, Close = 3 };
 enum class DiagnosticsOperation : std::uint16_t { Get = 1 };
 
+enum class GraphicsApi : std::uint32_t {
+    Unknown = 0,
+    OpenGL = 1,
+    Vulkan = 2,
+    Metal = 3,
+};
+
 // A host-side fetch. The host cannot answer a request that takes network time
 // inside the dispatch call, so a transfer is started, polled, and released --
 // the same shape the capture service uses for a frame it has to hand over in
@@ -378,7 +385,7 @@ struct DiagnosticsPayload {
     Be64 responses;
     Be64 bytesCopied;
     BeI32 lastError;
-    Be32 reserved{};
+    Be32 graphicsApi;
 };
 
 struct CaptureOpenResponse {

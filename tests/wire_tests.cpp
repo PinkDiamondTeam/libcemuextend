@@ -57,6 +57,12 @@ int main() {
     static_assert(sizeof(wire::MouseEventPayloadV2) == 76);
     static_assert(sizeof(wire::PointerPolicyPayload) == 8);
     static_assert(sizeof(wire::ObservedVpadState) == 60);
+    static_assert(sizeof(wire::DiagnosticsPayload) == 72);
+
+    wire::DiagnosticsPayload diagnostics{};
+    diagnostics.graphicsApi = static_cast<std::uint32_t>(wire::GraphicsApi::OpenGL);
+    CHECK(static_cast<wire::GraphicsApi>(diagnostics.graphicsApi.get()) ==
+          wire::GraphicsApi::OpenGL);
 
     wire::MouseEventPayloadV2 mouse{};
     mouse.x = 640;

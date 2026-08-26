@@ -375,7 +375,7 @@ void Client::Pump() {
 
     if (dispatchBudgetExhausted())
         return;
-    std::array<std::byte, transport::kMaximumMessageSize> response{};
+    std::array<std::byte, transport::kMaximumMessageSize> response;
     for (std::uint32_t count = 0; count < 64; ++count) {
         std::uint32_t responseSize{};
         const auto result = static_cast<wire::Error>(impl->poll(

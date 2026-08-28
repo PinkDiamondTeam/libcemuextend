@@ -115,6 +115,7 @@ enum class Error : std::int32_t {
     Disconnected = -11,
     IoError = -12,
     TimedOut = -13,
+    Cancelled = -14,
 };
 
 enum class ServiceId : std::uint16_t {
@@ -128,6 +129,7 @@ enum class ServiceId : std::uint16_t {
     Capture = 8,
     Diagnostics = 9,
     Http = 10,
+    Ui = 11,
 };
 
 } // namespace cemuextend::wire

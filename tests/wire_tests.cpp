@@ -58,6 +58,11 @@ int main() {
     static_assert(sizeof(wire::PointerPolicyPayload) == 8);
     static_assert(sizeof(wire::ObservedVpadState) == 60);
     static_assert(sizeof(wire::DiagnosticsPayload) == 72);
+    static_assert(static_cast<std::uint16_t>(wire::ServiceId::Ui) == 11);
+    static_assert(sizeof(wire::UiCreateRequestHeader) == 20);
+    static_assert(sizeof(wire::UiMessageHeader) == 20);
+    static_assert(sizeof(wire::UiReplyHeader) == 16);
+    static_assert(sizeof(wire::UiBoundsRequest) == 20);
 
     wire::DiagnosticsPayload diagnostics{};
     diagnostics.graphicsApi = static_cast<std::uint32_t>(wire::GraphicsApi::OpenGL);

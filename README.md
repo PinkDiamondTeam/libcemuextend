@@ -8,6 +8,12 @@ ABI 2.1では、既存のMouseV2 payloadサイズを維持したままRaw Mouse�
 
 ABI 2.2では、ゲスト上の入力欄とホストOSのIMEセッションを結ぶ`InputSetTextInput`と`TextComposition`イベントを追加しました。入力欄の現在値、文字数上限、キャレット位置をホストへ渡し、確定文字列と変換中文字列をUTF-8でゲストへ返せます。2.2クライアントは2.1以前のホストを`AbiMismatch`として扱います。
 
+ABI 2.3では、package version 4のWeb UIをWPSから操作する`UiClient`を
+追加しました。Window/TV/DRC viewの作成、表示・bounds・title・interactive
+状態の操作、JSON event、UIからの非同期call/reply/cancelをService 11で
+やり取りします。JSONはUTF-8と構文を検証し、1件60 KiB、contextは32 KiB、
+method/event名は128 byteに制限されます。
+
 `InputInjectMapped`の`ObservedVpadState::flags`には
 `MappedInputFlag::ReplacePhysical`を指定できます。有効な注入が存在する間は、
 Cemuの通常コントローラープロファイルから来るVPADボタンと左右スティックを
@@ -49,6 +55,31 @@ extern "C" void cemod_shutdown() {
     client.Shutdown();
 }
 ```
+
+Web UIを持つWPSでは、通常の`Client::Pump()`をそのまま使います。
+
+```cpp
+cemuextend::guest::UiClient ui(client);
+
+ui.Initialize();
+ui.OnCall("settings.get", [](cemuextend::guest::UiCall call) {
+    call.Resolve(R"({"volume":80})");
+});
+ui.Open("main", {
+    .mode = cemuextend::guest::UiMode::Window,
+    .width = 960,
+    .height = 540,
+    .contextJson = R"({"page":"settings"})",
+}, [](const cemuextend::guest::UiOpenResult& result) {
+    if (result) {
+        // result.handle is valid until Closed is delivered.
+    }
+});
+```
+
+`UiCall`はコピー／moveしてゲームスレッドへ渡せます。`Resolve`または`Reject`
+はCEX2送信キューが要求を受理した時点でexactly-once完了になり、`Busy`なら
+同じcallで再試行できます。UI側がAbortしたcallは`IsCancelled()`で確認できます。
 
 単調時刻callbackはMod自身のtick counterから実装でき、Cafe OS APIを必要としません。native unit testでは`ConfigurePlatform`へcopy transportの6関数と時刻関数を直接渡せます。
 

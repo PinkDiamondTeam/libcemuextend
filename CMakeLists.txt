@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(libcemuextend VERSION 2.2.0 LANGUAGES CXX)
+project(libcemuextend VERSION 2.3.0 LANGUAGES CXX)
 
 option(CEMUEXTEND_BUILD_TESTS "Build libcemuextend native tests" ${PROJECT_IS_TOP_LEVEL})
 
@@ -11,7 +11,7 @@ target_include_directories(cemuextend_wire INTERFACE
     $<INSTALL_INTERFACE:include>)
 target_compile_features(cemuextend_wire INTERFACE cxx_std_20)
 
-add_library(cemuextend_guest STATIC src/guest2.cpp src/cemod_stubs.cpp)
+add_library(cemuextend_guest STATIC src/guest2.cpp src/ui.cpp src/cemod_stubs.cpp)
 add_library(cemuextend::guest ALIAS cemuextend_guest)
 target_link_libraries(cemuextend_guest PUBLIC cemuextend_wire)
 target_compile_features(cemuextend_guest PUBLIC cxx_std_20)

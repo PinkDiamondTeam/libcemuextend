@@ -58,6 +58,7 @@ wire::Status ErrorStatus(wire::Error error) {
     case wire::Error::IoError: return wire::Status::IoError;
     case wire::Error::TimedOut: return wire::Status::TimedOut;
     case wire::Error::Disconnected: return wire::Status::Disconnected;
+    case wire::Error::Cancelled: return wire::Status::Cancelled;
     default: return wire::Status::ProtocolError;
     }
 }
@@ -138,11 +139,15 @@ struct Client::Impl {
     std::unordered_set<std::uint32_t> activeCorrelations;
     std::unordered_set<std::uint32_t> retiredCorrelations;
     std::unordered_map<std::uint16_t, EventCallback> subscriptions;
+    std::unordered_map<std::uint64_t, std::function<void()>> lifetimeObservers;
+    std::unordered_map<std::uint64_t, std::function<void()>> disconnectObservers;
+    std::unordered_set<std::uint16_t> exclusiveSubscriptions;
     std::size_t maximumQueuedRequests{128};
     std::size_t maximumPendingRequests{128};
     std::uint64_t requestTimeoutNs{5'000'000'000ULL};
     Statistics statistics{};
     std::uint64_t nextCorrelation{1};
+    std::uint64_t nextLifetimeObserver{1};
     std::atomic_bool connected{};
     std::atomic_bool shuttingDown{};
     QueryFunction query{};
@@ -175,19 +180,52 @@ struct Client::Impl {
             InvokeResponse(callback, status, {});
     }
 
+    void NotifyDisconnected() {
+        std::vector<std::function<void()>> observers;
+        {
+            std::lock_guard lock(mutex);
+            exclusiveSubscriptions.clear();
+            observers.reserve(disconnectObservers.size());
+            for (const auto& [id, observer] : disconnectObservers)
+                observers.push_back(observer);
+        }
+        for (auto& observer : observers) {
+            try { if (observer) observer(); }
+            catch (...) {}
+        }
+    }
+
     void Disconnect(wire::Status status) {
         connected.store(false, std::memory_order_release);
         const auto session = std::exchange(sessionId, 0U);
         if (close && session)
             close(session);
         CompleteAll(status);
-        std::lock_guard lock(mutex);
-        subscriptions.clear();
+        {
+            std::lock_guard lock(mutex);
+            subscriptions.clear();
+        }
+        NotifyDisconnected();
     }
 };
 
 Client::Client() : impl_(std::make_shared<Impl>()) {}
-Client::~Client() { Shutdown(); }
+Client::~Client() {
+    Shutdown();
+    std::vector<std::function<void()>> observers;
+    {
+        std::lock_guard lock(impl_->mutex);
+        observers.reserve(impl_->lifetimeObservers.size());
+        for (auto& [id, observer] : impl_->lifetimeObservers)
+            observers.push_back(std::move(observer));
+        impl_->lifetimeObservers.clear();
+        impl_->exclusiveSubscriptions.clear();
+    }
+    for (auto& observer : observers) {
+        try { if (observer) observer(); }
+        catch (...) {}
+    }
+}
 
 wire::Error Client::Initialize(const InitializeOptions& options) {
     if (!gPlatformConfigured.load(std::memory_order_acquire))
@@ -266,6 +304,7 @@ void Client::Shutdown() {
         std::lock_guard lock(impl->mutex);
         impl->subscriptions.clear();
     }
+    impl->NotifyDisconnected();
 }
 
 void Client::Pump() {
@@ -462,6 +501,63 @@ Version Client::HostVersion() const noexcept {
 Statistics Client::GetStatistics() const noexcept {
     std::lock_guard lock(impl_->mutex);
     return impl_->statistics;
+}
+
+std::uint64_t Client::AddLifetimeObserver(std::function<void()> observer) {
+    if (!observer) return 0;
+    std::lock_guard lock(impl_->mutex);
+    const auto id = impl_->nextLifetimeObserver++;
+    if (!id) return 0;
+    impl_->lifetimeObservers.emplace(id, std::move(observer));
+    return id;
+}
+
+void Client::RemoveLifetimeObserver(std::uint64_t observerId) {
+    if (!observerId) return;
+    std::lock_guard lock(impl_->mutex);
+    impl_->lifetimeObservers.erase(observerId);
+}
+
+std::uint64_t Client::AddDisconnectObserver(std::function<void()> observer) {
+    if (!observer) return 0;
+    std::lock_guard lock(impl_->mutex);
+    const auto id = impl_->nextLifetimeObserver++;
+    if (!id) return 0;
+    impl_->disconnectObservers.emplace(id, std::move(observer));
+    return id;
+}
+
+void Client::RemoveDisconnectObserver(std::uint64_t observerId) {
+    if (!observerId) return;
+    std::lock_guard lock(impl_->mutex);
+    impl_->disconnectObservers.erase(observerId);
+}
+
+bool Client::ClaimExclusiveSubscription(wire::ServiceId service) {
+    std::lock_guard lock(impl_->mutex);
+    return impl_->exclusiveSubscriptions.insert(static_cast<std::uint16_t>(service)).second;
+}
+
+void Client::ReleaseExclusiveSubscription(wire::ServiceId service) {
+    std::lock_guard lock(impl_->mutex);
+    impl_->exclusiveSubscriptions.erase(static_cast<std::uint16_t>(service));
+}
+
+wire::Error Client::UnsubscribeExclusive(wire::ServiceId service, ResponseCallback callback) {
+    wire::Encoder encoder;
+    encoder.U16(static_cast<std::uint16_t>(service));
+    auto impl = impl_;
+    return Send({wire::ServiceId::Core, static_cast<std::uint16_t>(wire::CoreOperation::Unsubscribe),
+        encoder.Take(), [impl, service, callback = std::move(callback)](
+            wire::Status status, std::span<const std::byte> payload) mutable {
+            {
+                std::lock_guard lock(impl->mutex);
+                if (status == wire::Status::Ok)
+                    impl->subscriptions.erase(static_cast<std::uint16_t>(service));
+                impl->exclusiveSubscriptions.erase(static_cast<std::uint16_t>(service));
+            }
+            InvokeResponse(callback, status, payload);
+        }});
 }
 
 wire::Error Client::Send(Request request, std::uint32_t* correlationId) {

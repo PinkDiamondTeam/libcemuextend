@@ -139,6 +139,128 @@ enum class HttpState : std::uint8_t {
     Complete = 1,
     Failed = 2,
 };
+
+enum class UiOperation : std::uint16_t {
+    Create = 1,
+    Close = 2,
+    Emit = 3,
+    Reply = 4,
+    SetVisible = 5,
+    SetBounds = 6,
+    Focus = 7,
+    SetTitle = 8,
+    SetInteractive = 9,
+};
+
+enum class UiEvent : std::uint16_t {
+    Ready = 1,
+    Closed = 2,
+    Call = 3,
+    Message = 4,
+    Cancel = 5,
+    BoundsChanged = 6,
+    FocusChanged = 7,
+    Error = 8,
+};
+
+enum class UiMode : std::uint8_t { Window = 0, Overlay = 1 };
+enum class UiSurface : std::uint8_t { Tv = 0, Drc = 1 };
+enum class UiCloseReason : std::uint8_t {
+    User = 0,
+    Wps = 1,
+    JavaScript = 2,
+    ModUnloaded = 3,
+    ConnectionClosed = 4,
+    GameClosed = 5,
+    CemuClosed = 6,
+    PageReloaded = 7,
+    RendererCrashed = 8,
+    InternalError = 9,
+};
+
+inline constexpr std::uint32_t kMaximumUiJsonBytes = 60U * 1024U;
+inline constexpr std::uint32_t kMaximumUiContextBytes = 32U * 1024U;
+inline constexpr std::uint32_t kMaximumUiNameBytes = 128U;
+
+struct UiCreateRequestHeader {
+    Be32 viewBytes;
+    Be32 contextBytes;
+    BeI32 width;
+    BeI32 height;
+    std::uint8_t mode{};
+    std::uint8_t surface{};
+    std::uint8_t visible{};
+    std::uint8_t interactive{};
+};
+
+struct UiCreateResponse {
+    Be32 handle;
+};
+
+struct UiMessageHeader {
+    Be32 handle;
+    Be32 callId;
+    Be32 nameBytes;
+    Be32 jsonBytes;
+    Be32 flags;
+};
+
+struct UiReplyHeader {
+    Be32 handle;
+    Be32 callId;
+    Be32 jsonBytes;
+    std::uint8_t success{};
+    std::array<std::byte, 3> reserved{};
+};
+
+struct UiHandleRequest {
+    Be32 handle;
+};
+
+struct UiVisibleRequest {
+    Be32 handle;
+    std::uint8_t visible{};
+    std::array<std::byte, 3> reserved{};
+};
+
+struct UiBoundsRequest {
+    Be32 handle;
+    BeI32 x;
+    BeI32 y;
+    BeI32 width;
+    BeI32 height;
+};
+
+struct UiTitleRequestHeader {
+    Be32 handle;
+    Be32 titleBytes;
+};
+
+struct UiInteractiveRequest {
+    Be32 handle;
+    std::uint8_t interactive{};
+    std::array<std::byte, 3> reserved{};
+};
+
+struct UiClosedEvent {
+    Be32 handle;
+    std::uint8_t reason{};
+    std::array<std::byte, 3> reserved{};
+};
+
+struct UiBoundsEvent {
+    Be32 handle;
+    BeI32 x;
+    BeI32 y;
+    BeI32 width;
+    BeI32 height;
+};
+
+struct UiFocusEvent {
+    Be32 handle;
+    std::uint8_t focused{};
+    std::array<std::byte, 3> reserved{};
+};
 enum class DiagnosticsState : std::uint16_t { Snapshot = 1 };
 
 enum class InputOrigin : std::uint8_t {
@@ -456,6 +578,18 @@ static_assert(sizeof(HttpStartRequest) == 16);
 static_assert(sizeof(HttpStartResponse) == 8);
 static_assert(sizeof(HttpPollRequest) == 16);
 static_assert(sizeof(HttpPollResponse) == 20);
+static_assert(sizeof(UiCreateRequestHeader) == 20);
+static_assert(sizeof(UiCreateResponse) == 4);
+static_assert(sizeof(UiMessageHeader) == 20);
+static_assert(sizeof(UiReplyHeader) == 16);
+static_assert(sizeof(UiHandleRequest) == 4);
+static_assert(sizeof(UiVisibleRequest) == 8);
+static_assert(sizeof(UiBoundsRequest) == 20);
+static_assert(sizeof(UiTitleRequestHeader) == 8);
+static_assert(sizeof(UiInteractiveRequest) == 8);
+static_assert(sizeof(UiClosedEvent) == 8);
+static_assert(sizeof(UiBoundsEvent) == 20);
+static_assert(sizeof(UiFocusEvent) == 8);
 static_assert(sizeof(FileStatPayload) == 24);
 static_assert(IsWireType<BeFloat>);
 static_assert(IsWireType<EventIdentity>);
@@ -477,6 +611,18 @@ static_assert(IsWireType<HttpStartRequest>);
 static_assert(IsWireType<HttpStartResponse>);
 static_assert(IsWireType<HttpPollRequest>);
 static_assert(IsWireType<HttpPollResponse>);
+static_assert(IsWireType<UiCreateRequestHeader>);
+static_assert(IsWireType<UiCreateResponse>);
+static_assert(IsWireType<UiMessageHeader>);
+static_assert(IsWireType<UiReplyHeader>);
+static_assert(IsWireType<UiHandleRequest>);
+static_assert(IsWireType<UiVisibleRequest>);
+static_assert(IsWireType<UiBoundsRequest>);
+static_assert(IsWireType<UiTitleRequestHeader>);
+static_assert(IsWireType<UiInteractiveRequest>);
+static_assert(IsWireType<UiClosedEvent>);
+static_assert(IsWireType<UiBoundsEvent>);
+static_assert(IsWireType<UiFocusEvent>);
 static_assert(IsWireType<FileStatPayload>);
 
 class Encoder {

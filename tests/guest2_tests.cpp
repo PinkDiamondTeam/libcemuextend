@@ -1,10 +1,12 @@
 #include "cemuextend/guest.hpp"
+#include "cemuextend/ui.hpp"
 
 #include <array>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string_view>
@@ -85,14 +87,23 @@ std::int32_t Submit(std::uint32_t session, const void* bytes, std::uint32_t size
         gHost.deferred = request;
         return 0;
     }
-    std::vector<std::byte> response(sizeof(transport::ResponseHeader) + size - sizeof(request));
+    std::size_t responsePayloadSize = size - sizeof(request);
+    if (request.serviceId.get() == static_cast<std::uint16_t>(wire::ServiceId::Ui) &&
+        request.operation.get() == static_cast<std::uint16_t>(wire::UiOperation::Create))
+        responsePayloadSize = sizeof(wire::UiCreateResponse);
+    std::vector<std::byte> response(sizeof(transport::ResponseHeader) + responsePayloadSize);
     auto& header = *reinterpret_cast<transport::ResponseHeader*>(response.data());
     header.totalSize = static_cast<std::uint32_t>(response.size());
     header.correlationId = request.correlationId.get();
     header.serviceId = request.serviceId.get();
     header.operation = request.operation.get();
     header.status = static_cast<std::uint16_t>(wire::Status::Ok);
-    if (size > sizeof(request))
+    if (request.serviceId.get() == static_cast<std::uint16_t>(wire::ServiceId::Ui) &&
+        request.operation.get() == static_cast<std::uint16_t>(wire::UiOperation::Create)) {
+        wire::UiCreateResponse created{};
+        created.handle = 12;
+        std::memcpy(response.data() + sizeof(header), &created, sizeof(created));
+    } else if (size > sizeof(request))
         std::memcpy(response.data() + sizeof(header), static_cast<const std::byte*>(bytes) + sizeof(request),
                     size - sizeof(request));
     gHost.responses.push_back(std::move(response));
@@ -154,6 +165,42 @@ std::uint64_t Time() {
 
 void Configure() {
     CHECK(guest::ConfigurePlatform({Query, Open, Submit, Poll, Cancel, Close, Time}));
+}
+
+template <typename T>
+void AppendWire(std::vector<std::byte>& output, const T& value) {
+    const auto* begin = reinterpret_cast<const std::byte*>(&value);
+    output.insert(output.end(), begin, begin + sizeof(value));
+}
+
+void QueueUiEvent(wire::UiEvent event, std::span<const std::byte> payload) {
+    std::vector<std::byte> response(sizeof(transport::ResponseHeader) + payload.size());
+    transport::ResponseHeader header{};
+    header.totalSize = static_cast<std::uint32_t>(response.size());
+    header.serviceId = static_cast<std::uint16_t>(wire::ServiceId::Ui);
+    header.operation = static_cast<std::uint16_t>(event);
+    header.status = static_cast<std::uint16_t>(wire::Status::Ok);
+    header.flags = static_cast<std::uint16_t>(transport::ResponseFlag::Event);
+    std::memcpy(response.data(), &header, sizeof(header));
+    if (!payload.empty())
+        std::memcpy(response.data() + sizeof(header), payload.data(), payload.size());
+    gHost.responses.push_back(std::move(response));
+}
+
+void QueueUiMessage(wire::UiEvent event, std::uint32_t handle, std::uint32_t callId,
+                    std::string_view name, std::string_view json) {
+    wire::UiMessageHeader header{};
+    header.handle = handle;
+    header.callId = callId;
+    header.nameBytes = static_cast<std::uint32_t>(name.size());
+    header.jsonBytes = static_cast<std::uint32_t>(json.size());
+    std::vector<std::byte> payload;
+    AppendWire(payload, header);
+    payload.insert(payload.end(), reinterpret_cast<const std::byte*>(name.data()),
+                   reinterpret_cast<const std::byte*>(name.data() + name.size()));
+    payload.insert(payload.end(), reinterpret_cast<const std::byte*>(json.data()),
+                   reinterpret_cast<const std::byte*>(json.data() + json.size()));
+    QueueUiEvent(event, payload);
 }
 
 void TestCopyTransportAndBounds() {
@@ -351,6 +398,154 @@ void TestMemoryLayoutQuery() {
     CHECK(layout.mappedMemoryEnd == 0xa0000000);
 }
 
+void TestUiClientOpenEventsReplyAndCancel() {
+    guest::Client client;
+    CHECK(client.Initialize() == wire::Error::Ok);
+    guest::UiClient ui(client);
+    CHECK(ui.Initialize() == wire::Error::Ok);
+    client.Pump();
+
+    guest::UiHandle opened{};
+    guest::UiOpenOptions options;
+    options.width = 960;
+    options.height = 540;
+    options.contextJson = R"({"page":"settings"})";
+    CHECK(ui.Open("main", options, [&](const guest::UiOpenResult& result) {
+        CHECK(result);
+        CHECK(result.handle == 12);
+        opened = result.handle;
+    }) == wire::Error::Ok);
+    client.Pump();
+    CHECK(opened == 12);
+
+    bool ready{};
+    bool messaged{};
+    bool closed{};
+    ui.OnReady([&](guest::UiHandle handle, std::string_view json) {
+        CHECK(handle == opened && json == R"({"mounted":true})");
+        ready = true;
+    });
+    CHECK(ui.OnMessage("dialog.closed", [&](const guest::UiMessage& message) {
+        CHECK(message.handle == opened && message.dataJson == R"({"reason":"user"})");
+        messaged = true;
+    }) == wire::Error::Ok);
+    ui.OnClosed([&](guest::UiHandle handle, guest::UiCloseReason reason) {
+        CHECK(handle == opened && reason == guest::UiCloseReason::User);
+        closed = true;
+    });
+    QueueUiMessage(wire::UiEvent::Ready, opened, 0, "", R"({"mounted":true})");
+    QueueUiMessage(wire::UiEvent::Message, opened, 0, "dialog.closed", R"({"reason":"user"})");
+    wire::UiClosedEvent closedEvent{};
+    closedEvent.handle = opened;
+    closedEvent.reason = static_cast<std::uint8_t>(wire::UiCloseReason::User);
+    std::vector<std::byte> closedPayload;
+    AppendWire(closedPayload, closedEvent);
+    QueueUiEvent(wire::UiEvent::Closed, closedPayload);
+    client.Pump();
+    CHECK(ready && messaged && closed);
+
+    bool called{};
+    CHECK(ui.OnCall("settings.get", [&](guest::UiCall call) {
+        CHECK(call.Handle() == opened && call.CallId() == 45);
+        CHECK(call.DataJson() == "{}");
+        CHECK(call.Resolve(R"({"volume":80})") == wire::Error::Ok);
+        CHECK(call.Resolve("null") == wire::Error::Busy);
+        called = true;
+    }) == wire::Error::Ok);
+    QueueUiMessage(wire::UiEvent::Call, opened, 45, "settings.get", "{}");
+    client.Pump();
+    CHECK(called);
+    client.Pump();
+
+    guest::UiCall pending;
+    CHECK(ui.OnCall("database.load", [&](guest::UiCall call) { pending = std::move(call); }) == wire::Error::Ok);
+    QueueUiMessage(wire::UiEvent::Call, opened, 46, "database.load", "{}");
+    client.Pump();
+    CHECK(pending && !pending.IsCancelled());
+    wire::UiMessageHeader cancel{};
+    cancel.handle = opened;
+    cancel.callId = 46;
+    std::vector<std::byte> cancelPayload;
+    AppendWire(cancelPayload, cancel);
+    QueueUiEvent(wire::UiEvent::Cancel, cancelPayload);
+    client.Pump();
+    CHECK(pending.IsCancelled());
+    CHECK(pending.Resolve("null") == wire::Error::Cancelled);
+
+    guest::UiCall retryable;
+    CHECK(ui.OnCall("reply.retry", [&](guest::UiCall call) { retryable = std::move(call); }) == wire::Error::Ok);
+    QueueUiMessage(wire::UiEvent::Call, opened, 47, "reply.retry", "{}");
+    client.Pump();
+    CHECK(retryable);
+    for (std::uint64_t cookie = 0; cookie < 128; ++cookie)
+        CHECK(client.Ping(cookie) == wire::Error::Ok);
+    CHECK(retryable.Resolve("true") == wire::Error::Busy);
+    client.Pump();
+    client.Pump();
+    CHECK(retryable.Resolve("true") == wire::Error::Ok);
+    client.Pump();
+
+    CHECK(ui.Emit(opened, "game.state", R"({"paused":false})") == wire::Error::Ok);
+    CHECK(ui.SetVisible(opened, false) == wire::Error::Ok);
+    CHECK(ui.SetBounds(opened, {100, 100, 800, 450}) == wire::Error::Ok);
+    CHECK(ui.Focus(opened) == wire::Error::Ok);
+    CHECK(ui.SetTitle(opened, "AquaU Web UI") == wire::Error::Ok);
+    CHECK(ui.SetInteractive(opened, true) == wire::Error::Ok);
+    CHECK(ui.Emit(opened, "cemu.reserved", "null") == wire::Error::InvalidArgument);
+    CHECK(ui.Emit(opened, "game.invalid", "not json") == wire::Error::InvalidArgument);
+    client.Pump();
+    ui.Shutdown();
+    CHECK(ui.Close(opened) == wire::Error::Disconnected);
+    CHECK(ui.Emit(opened, "game.state", "null") == wire::Error::Disconnected);
+    CHECK(ui.SetVisible(opened, true) == wire::Error::Disconnected);
+    client.Pump();
+    client.Shutdown();
+}
+
+void TestUiClientLifetimeAndExclusiveSubscription() {
+    auto client = std::make_unique<guest::Client>();
+    CHECK(client->Initialize() == wire::Error::Ok);
+    auto first = std::make_unique<guest::UiClient>(*client);
+    guest::UiClient second(*client);
+    CHECK(first->Initialize() == wire::Error::Ok);
+    CHECK(second.Initialize() == wire::Error::Busy);
+    client->Pump();
+
+    first->Shutdown();
+    CHECK(second.Initialize() == wire::Error::Busy);
+    client->Pump();
+    CHECK(second.Initialize() == wire::Error::Ok);
+    client->Pump();
+
+    guest::UiCall pending;
+    CHECK(second.OnCall("database.load", [&](guest::UiCall call) {
+        pending = std::move(call);
+    }) == wire::Error::Ok);
+    QueueUiMessage(wire::UiEvent::Call, 12, 48, "database.load", "{}");
+    client->Pump();
+    CHECK(pending && !pending.IsCancelled());
+
+    client.reset();
+    CHECK(pending.IsCancelled());
+    CHECK(pending.Resolve("null") == wire::Error::Cancelled);
+    CHECK(second.Close(12) == wire::Error::Disconnected);
+    first.reset();
+
+    guest::Client reconnectingClient;
+    CHECK(reconnectingClient.Initialize() == wire::Error::Ok);
+    guest::UiClient reconnectingUi(reconnectingClient);
+    CHECK(reconnectingUi.Initialize() == wire::Error::Ok);
+    reconnectingClient.Pump();
+    reconnectingClient.Shutdown();
+    CHECK(reconnectingUi.Close(12) == wire::Error::Disconnected);
+    CHECK(reconnectingClient.Initialize() == wire::Error::Ok);
+    CHECK(reconnectingUi.Initialize() == wire::Error::Ok);
+    reconnectingClient.Pump();
+    reconnectingUi.Shutdown();
+    reconnectingClient.Pump();
+    reconnectingClient.Shutdown();
+}
+
 } // namespace
 
 int main() {
@@ -362,5 +557,7 @@ int main() {
     TestThrowingCallbackDoesNotSkipShutdownCompletion();
     TestPointerGuestMethods();
     TestMemoryLayoutQuery();
+    TestUiClientOpenEventsReplyAndCancel();
+    TestUiClientLifetimeAndExclusiveSubscription();
     return 0;
 }

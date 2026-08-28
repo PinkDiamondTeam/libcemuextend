@@ -13,6 +13,8 @@
 
 namespace cemuextend::guest {
 
+class UiClient;
+
 struct PlatformCallbacks {
     using Query = std::int32_t (*)(std::uint32_t, void*, std::uint32_t);
     using Open = std::int32_t (*)(const void*, std::uint32_t, std::uint32_t*);
@@ -186,8 +188,18 @@ public:
     [[nodiscard]] wire::Error DiagnosticsGet(ResponseCallback callback);
 
 private:
+    [[nodiscard]] std::uint64_t AddLifetimeObserver(std::function<void()> observer);
+    void RemoveLifetimeObserver(std::uint64_t observerId);
+    [[nodiscard]] std::uint64_t AddDisconnectObserver(std::function<void()> observer);
+    void RemoveDisconnectObserver(std::uint64_t observerId);
+    [[nodiscard]] bool ClaimExclusiveSubscription(wire::ServiceId service);
+    void ReleaseExclusiveSubscription(wire::ServiceId service);
+    [[nodiscard]] wire::Error UnsubscribeExclusive(wire::ServiceId service,
+                                                   ResponseCallback callback);
+
     struct Impl;
     std::shared_ptr<Impl> impl_;
+    friend class UiClient;
 };
 
 } // namespace cemuextend::guest

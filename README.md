@@ -1,45 +1,60 @@
 # libcemuextend
 
-CemuExtend ABI 2専用のwire定義と、`isolated`／`trusted_native` `.cemod`向けC++20クライアントです。
+`libcemuextend` is the C++20 guest client and wire-format library for the
+CemuExtend ABI. It gives `isolated` and `trusted_native` `.cemod` payloads the
+same asynchronous API for host services such as input, logging, configuration,
+files, clipboard, window state, capture, diagnostics, and package Web UI.
 
-ABI 2はCemu所有のcopy transportだけを使います。共有Header、Ring、State Page、Bulk Poolとguest提供serviceはありません。ABI 1クライアントはCemu側で常に`AbiMismatch`になります。Client APIとwire schemaは両実行モードで共通です。
+The current library implements ABI 2.3. `Client::Initialize()` requires an ABI
+2 host with minor version 3 or newer, the 64 KiB message envelope, and the ABI
+2 copy-transport feature set. ABI 1 shared-memory transports and guest-provided
+services are not supported.
 
-ABI 2.1では、既存のMouseV2 payloadサイズを維持したままRaw Mouse相対移動フラグを追加し、UTF-32 TextイベントとRaw Mouseの選択ポリシーを追加しました。2.1クライアントは2.0ホストへ接続せず、必要な入力機能がない構成を明示的に`AbiMismatch`として扱います。
+## Add the library
 
-ABI 2.2では、ゲスト上の入力欄とホストOSのIMEセッションを結ぶ`InputSetTextInput`と`TextComposition`イベントを追加しました。入力欄の現在値、文字数上限、キャレット位置をホストへ渡し、確定文字列と変換中文字列をUTF-8でゲストへ返せます。2.2クライアントは2.1以前のホストを`AbiMismatch`として扱います。
-
-ABI 2.3では、package version 4のWeb UIをWPSから操作する`UiClient`を
-追加しました。Window/TV/DRC viewの作成、表示・bounds・title・interactive
-状態の操作、JSON event、UIからの非同期call/reply/cancelをService 11で
-やり取りします。JSONはUTF-8と構文を検証し、1件60 KiB、contextは32 KiB、
-method/event名は128 byteに制限されます。
-
-`InputInjectMapped`の`ObservedVpadState::flags`には
-`MappedInputFlag::ReplacePhysical`を指定できます。有効な注入が存在する間は、
-Cemuの通常コントローラープロファイルから来るVPADボタンと左右スティックを
-消去してからmapped入力を適用します。gyro、touchなどのsensor状態は保持されます。
-
-## 組み込み
+With CMake:
 
 ```cmake
 add_subdirectory(third_party/libcemuextend)
 target_link_libraries(my_cemod PRIVATE cemuextend::guest)
 ```
 
-devkitPPCでは`libcemuextend.mk`をincludeできます。`isolated` buildには6個のCEX2 import stubが含まれ、`.cemod` loaderが固定placeholderだけを検査済みHLE IDへ結線します。
+`cemuextend::guest` is a static C++20 library and publicly links the
+header-only `cemuextend::wire` target. Set `CEMUEXTEND_BUILD_TESTS=OFF` when
+vendoring the project if tests should not be built.
 
-`trusted_native`はMod自身の`OSDynLoad_Acquire`／`OSDynLoad_FindExport`で同じ6関数を解決します。
+For a devkitPPC Make project:
+
+```make
+CEMUEXTEND_DIR := third_party/libcemuextend
+include $(CEMUEXTEND_DIR)/libcemuextend.mk
+```
+
+The Make fragment appends the public include and source directories to
+`INCLUDES` and `SOURCES`. When it is combined with
+[`cemod-sdk`](https://github.com/CemuExtend/cemod-sdk), include/configure it
+before source discovery is finalized.
+
+## Minimal client lifecycle
+
+An isolated PowerPC `.cemod` uses the six CEX2 import stubs included in the
+library:
 
 ```cpp
 #include <cemuextend/cemuextend.hpp>
 
+#include <cstdint>
+
 std::uint64_t ModMonotonicTimeNs();
 
+namespace {
 cemuextend::guest::Client client;
+}
 
 extern "C" int cemod_init() {
-    if (!cemuextend::guest::ConfigureCemodPlatform(ModMonotonicTimeNs))
+    if (!cemuextend::guest::ConfigureCemodPlatform(ModMonotonicTimeNs)) {
         return -1;
+    }
     return client.Initialize() == cemuextend::wire::Error::Ok ? 0 : -1;
 }
 
@@ -47,65 +62,53 @@ extern "C" void cemod_tick() {
     client.Pump();
 }
 
-extern "C" void cemod_event(std::uint32_t event, const void*, std::uint32_t) {
-    // 1: title loaded, 2: permissions changed
-}
-
 extern "C" void cemod_shutdown() {
     client.Shutdown();
 }
 ```
 
-Web UIを持つWPSでは、通常の`Client::Pump()`をそのまま使います。
+A trusted-native payload resolves the same six exports from Cemu's
+`cemuextend` HLE module:
 
 ```cpp
-cemuextend::guest::UiClient ui(client);
-
-ui.Initialize();
-ui.OnCall("settings.get", [](cemuextend::guest::UiCall call) {
-    call.Resolve(R"({"volume":80})");
-});
-ui.Open("main", {
-    .mode = cemuextend::guest::UiMode::Window,
-    .width = 960,
-    .height = 540,
-    .contextJson = R"({"page":"settings"})",
-}, [](const cemuextend::guest::UiOpenResult& result) {
-    if (result) {
-        // result.handle is valid until Closed is delivered.
-    }
-});
+if (!cemuextend::guest::ConfigureTrustedCafePlatform(
+        OSDynLoad_Acquire, OSDynLoad_FindExport, ModMonotonicTimeNs)) {
+    return -1;
+}
 ```
 
-`UiCall`はコピー／moveしてゲームスレッドへ渡せます。`Resolve`または`Reject`
-はCEX2送信キューが要求を受理した時点でexactly-once完了になり、`Busy`なら
-同じcallで再試行できます。UI側がAbortしたcallは`IsCancelled()`で確認できます。
+Call `Pump()` regularly on the mod's update path. It submits queued requests,
+polls responses and events, and completes timeouts. Call `Shutdown()` before
+unloading the payload.
 
-単調時刻callbackはMod自身のtick counterから実装でき、Cafe OS APIを必要としません。native unit testでは`ConfigurePlatform`へcopy transportの6関数と時刻関数を直接渡せます。
+See [Getting started](docs/getting-started.md) for platform setup, lifecycle,
+ABI negotiation, and callback behavior.
 
-trusted Modでは次のresolver設定を使用します。
+## Services
 
-```cpp
-cemuextend::guest::ConfigureTrustedCafePlatform(
-    OSDynLoad_Acquire, OSDynLoad_FindExport, MonotonicTimeNs);
-```
+`Client` provides typed request helpers for Core, Input, Logging,
+Configuration, File, Clipboard, Window, Capture, and Diagnostics. The HTTP
+wire structures are available for callers that use the generic `Send()` API.
+`UiClient` provides the higher-level package Web UI API.
 
-このAPIが解決するのは`cemuextend` moduleのCEX2 exportだけです。ゲームmemory、GX2／Cafe API、hookはtrusted Mod自身のruntimeが管理し、CEX2 wire層には混在させません。CMB1 bootstrap tableの固定layoutは`<cemuextend/bootstrap.hpp>`で共有します。
+Requests and responses use a 64 KiB envelope. The default client limits are
+128 queued requests, 128 pending requests, and a five-second timeout. List
+operations support pages of up to 128 entries. The client does not
+automatically retry a request.
 
-## 制約
+- [Service reference](docs/services.md) describes operations, events,
+  permissions, paging, streaming, errors, and limits.
+- [Web UI](docs/web-ui.md) covers views, overlays, messages, calls, replies,
+  and cancellation.
 
-- request/responseは1件64 KiB以下です。
-- queue/pendingの既定上限は各128件、timeoutは5秒です。
-- File/Captureは64 KiB単位のstream read、一覧は最大128件のpaginationを使います。
-- timeout、cancel、disconnect、shutdownではcallbackが必ず完了します。
-- 自動再送は行いません。
-- `Disconnected`と`Cancelled`は通常の完了statusとして通知されます。
-- callback中の`Shutdown`や`Client`破棄を考慮し、内部状態は共有所有されます。
-
-## テスト
+## Build and test
 
 ```sh
 cmake -S . -B build
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
+
+The tests are native host tests. They validate the big-endian wire layouts,
+copy transport, queuing, cancellation, callbacks, and Web UI client behavior
+without requiring Cemu or a Wii U toolchain.

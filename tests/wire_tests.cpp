@@ -59,6 +59,8 @@ int main() {
     static_assert(sizeof(wire::ObservedVpadState) == 60);
     static_assert(sizeof(wire::DiagnosticsPayload) == 72);
     static_assert(static_cast<std::uint16_t>(wire::ServiceId::Ui) == 11);
+    static_assert(static_cast<std::uint16_t>(wire::ServiceId::Timing) == 12);
+    static_assert(sizeof(wire::TimingFrameRatePayload) == 4);
     static_assert(sizeof(wire::UiCreateRequestHeader) == 20);
     static_assert(sizeof(wire::UiMessageHeader) == 20);
     static_assert(sizeof(wire::UiReplyHeader) == 16);
@@ -68,6 +70,10 @@ int main() {
     diagnostics.graphicsApi = static_cast<std::uint32_t>(wire::GraphicsApi::OpenGL);
     CHECK(static_cast<wire::GraphicsApi>(diagnostics.graphicsApi.get()) ==
           wire::GraphicsApi::OpenGL);
+
+    wire::TimingFrameRatePayload frameRate{};
+    frameRate.frequency = 144;
+    CHECK(frameRate.frequency.get() == 144);
 
     wire::MouseEventPayloadV2 mouse{};
     mouse.x = 640;

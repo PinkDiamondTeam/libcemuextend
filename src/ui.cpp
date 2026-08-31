@@ -8,6 +8,8 @@
 
 namespace cemuextend::guest {
 namespace {
+constexpr std::size_t kMaximumPendingUiCalls = 64;
+
 
 bool ValidUtf8(std::string_view value) {
     const auto* bytes = reinterpret_cast<const unsigned char*>(value.data());
@@ -262,7 +264,8 @@ struct UiCall::Impl {
     mutable std::mutex mutex;
     bool cancelled{};
     bool completed{};
-    std::function<wire::Error(bool, std::string_view)> reply;
+    bool replyPending{};
+    std::function<wire::Error(bool, std::string_view, ResponseCallback)> reply;
 };
 
 struct UiClient::Impl : std::enable_shared_from_this<UiClient::Impl> {
@@ -297,6 +300,23 @@ struct UiClient::Impl : std::enable_shared_from_this<UiClient::Impl> {
             for (auto& [key, cancel] : pendingCalls)
                 cancellations.push_back(std::move(cancel));
             pendingCalls.clear();
+        }
+        for (auto& cancel : cancellations)
+            if (cancel) cancel();
+    }
+
+    void CancelPendingCalls(UiHandle handle) {
+        std::vector<std::function<void()>> cancellations;
+        {
+            std::lock_guard lock(mutex);
+            for (auto iterator = pendingCalls.begin(); iterator != pendingCalls.end();) {
+                if (static_cast<UiHandle>(iterator->first >> 32U) != handle) {
+                    ++iterator;
+                    continue;
+                }
+                cancellations.push_back(std::move(iterator->second));
+                iterator = pendingCalls.erase(iterator);
+            }
         }
         for (auto& cancel : cancellations)
             if (cancel) cancel();
@@ -341,7 +361,7 @@ struct UiClient::Impl : std::enable_shared_from_this<UiClient::Impl> {
     }
 
     wire::Error SendReply(UiHandle handle, std::uint32_t callId, bool success,
-                          std::string_view json) {
+                          std::string_view json, ResponseCallback callback = {}) {
         if (!ValidJson(json))
             return json.size() > wire::kMaximumUiJsonBytes ? wire::Error::TooLarge
                                                            : wire::Error::InvalidArgument;
@@ -359,9 +379,34 @@ struct UiClient::Impl : std::enable_shared_from_this<UiClient::Impl> {
             return wire::Error::Disconnected;
         if (!pendingCalls.contains(CallKey(handle, callId)))
             return wire::Error::Cancelled;
+        if (!callback) {
+            const auto result = Send({wire::ServiceId::Ui,
+                static_cast<std::uint16_t>(wire::UiOperation::Reply), std::move(payload), {}});
+            if (result == wire::Error::Ok)
+                pendingCalls.erase(CallKey(handle, callId));
+            return result;
+        }
+
+        const auto key = CallKey(handle, callId);
+        const std::weak_ptr weak = weak_from_this();
+        auto acknowledged = [weak, key, callback = std::move(callback)](
+                                wire::Status status, std::span<const std::byte> response) mutable {
+            if (const auto self = weak.lock()) {
+                if (status != wire::Status::Busy && status != wire::Status::TimedOut &&
+                    status != wire::Status::IoError) {
+                    std::lock_guard callLock(self->mutex);
+                    self->pendingCalls.erase(key);
+                }
+            }
+            if (callback)
+                callback(status, response);
+        };
         const auto result = Send({wire::ServiceId::Ui,
-            static_cast<std::uint16_t>(wire::UiOperation::Reply), std::move(payload)});
-        if (result == wire::Error::Ok)
+            static_cast<std::uint16_t>(wire::UiOperation::Reply), std::move(payload),
+            std::move(acknowledged)});
+        if (result != wire::Error::Ok && result != wire::Error::Busy &&
+            result != wire::Error::Unavailable && result != wire::Error::TimedOut &&
+            result != wire::Error::IoError)
             pendingCalls.erase(CallKey(handle, callId));
         return result;
     }
@@ -450,17 +495,20 @@ struct UiClient::Impl : std::enable_shared_from_this<UiClient::Impl> {
             const auto key = CallKey(callState->handle, callState->callId);
             const std::weak_ptr weakSelf = weak_from_this();
             callState->reply = [weakSelf, handle = callState->handle, callId = callState->callId]
-                (bool success, std::string_view json) {
+                (bool success, std::string_view json, ResponseCallback callback) {
                     const auto self = weakSelf.lock();
-                    return self ? self->SendReply(handle, callId, success, json)
+                    return self ? self->SendReply(handle, callId, success, json,
+                                                  std::move(callback))
                                 : wire::Error::Disconnected;
                 };
             CallHandler handler;
             bool duplicate{};
+            bool overloaded{};
             {
                 std::lock_guard lock(mutex);
                 duplicate = pendingCalls.contains(key);
-                if (!duplicate) {
+                overloaded = !duplicate && pendingCalls.size() >= kMaximumPendingUiCalls;
+                if (!duplicate && !overloaded) {
                     const std::weak_ptr weakCall = callState;
                     pendingCalls.emplace(key, [weakCall] {
                         if (const auto state = weakCall.lock()) {
@@ -474,6 +522,14 @@ struct UiClient::Impl : std::enable_shared_from_this<UiClient::Impl> {
                 }
             }
             if (duplicate) { ProtocolError(callState->handle); return; }
+            if (overloaded) {
+                // A peer that exceeds the bounded call set invalidates the
+                // in-flight set. Cancelling it here guarantees recovery even
+                // when the subsequent best-effort view close is backpressured.
+                CancelPendingCalls(callState->handle);
+                ProtocolError(callState->handle);
+                return;
+            }
             UiCall uiCall(callState);
             if (!handler) {
                 (void)uiCall.Reject("METHOD_NOT_FOUND", "No WPS handler is registered for this method");
@@ -546,9 +602,9 @@ wire::Error UiCall::Resolve(std::string_view json) {
         return json.size() > wire::kMaximumUiJsonBytes ? wire::Error::TooLarge
                                                        : wire::Error::InvalidArgument;
     std::lock_guard lock(impl_->mutex);
-    if (impl_->completed) return wire::Error::Busy;
+    if (impl_->completed || impl_->replyPending) return wire::Error::Busy;
     if (impl_->cancelled) return wire::Error::Cancelled;
-    const auto result = impl_->reply(true, json);
+    const auto result = impl_->reply(true, json, {});
     if (result == wire::Error::Ok) impl_->completed = true;
     return result;
 }
@@ -561,10 +617,67 @@ wire::Error UiCall::Reject(std::string_view code, std::string_view message,
         EscapeJson(message) + ",\"details\":" + std::string(detailsJson) + "}";
     if (json.size() > wire::kMaximumUiJsonBytes) return wire::Error::TooLarge;
     std::lock_guard lock(impl_->mutex);
-    if (impl_->completed) return wire::Error::Busy;
+    if (impl_->completed || impl_->replyPending) return wire::Error::Busy;
     if (impl_->cancelled) return wire::Error::Cancelled;
-    const auto result = impl_->reply(false, json);
+    const auto result = impl_->reply(false, json, {});
     if (result == wire::Error::Ok) impl_->completed = true;
+    return result;
+}
+
+wire::Error UiCall::ResolveAcknowledged(std::string_view json, ResponseCallback callback) {
+    if (!impl_ || !callback || !ValidJson(json))
+        return json.size() > wire::kMaximumUiJsonBytes ? wire::Error::TooLarge
+                                                       : wire::Error::InvalidArgument;
+    std::lock_guard lock(impl_->mutex);
+    if (impl_->completed || impl_->replyPending) return wire::Error::Busy;
+    if (impl_->cancelled) return wire::Error::Cancelled;
+    const std::weak_ptr weak = impl_;
+    auto acknowledged = [weak, callback = std::move(callback)](
+                            wire::Status status, std::span<const std::byte> response) mutable {
+        if (const auto state = weak.lock()) {
+            std::lock_guard callLock(state->mutex);
+            state->replyPending = false;
+            if (status == wire::Status::Ok)
+                state->completed = true;
+            else if (status != wire::Status::Busy && status != wire::Status::TimedOut &&
+                     status != wire::Status::IoError)
+                state->cancelled = true;
+        }
+        if (callback)
+            callback(status, response);
+    };
+    const auto result = impl_->reply(true, json, std::move(acknowledged));
+    if (result == wire::Error::Ok) impl_->replyPending = true;
+    return result;
+}
+
+wire::Error UiCall::RejectAcknowledged(std::string_view code, std::string_view message,
+                                       std::string_view detailsJson, ResponseCallback callback) {
+    if (!impl_ || !callback || !ValidName(code) || !ValidUtf8(message) || message.size() > 4096 ||
+        !ValidJson(detailsJson)) return wire::Error::InvalidArgument;
+    std::string json = "{\"code\":" + EscapeJson(code) + ",\"message\":" +
+        EscapeJson(message) + ",\"details\":" + std::string(detailsJson) + "}";
+    if (json.size() > wire::kMaximumUiJsonBytes) return wire::Error::TooLarge;
+    std::lock_guard lock(impl_->mutex);
+    if (impl_->completed || impl_->replyPending) return wire::Error::Busy;
+    if (impl_->cancelled) return wire::Error::Cancelled;
+    const std::weak_ptr weak = impl_;
+    auto acknowledged = [weak, callback = std::move(callback)](
+                            wire::Status status, std::span<const std::byte> response) mutable {
+        if (const auto state = weak.lock()) {
+            std::lock_guard callLock(state->mutex);
+            state->replyPending = false;
+            if (status == wire::Status::Ok)
+                state->completed = true;
+            else if (status != wire::Status::Busy && status != wire::Status::TimedOut &&
+                     status != wire::Status::IoError)
+                state->cancelled = true;
+        }
+        if (callback)
+            callback(status, response);
+    };
+    const auto result = impl_->reply(false, json, std::move(acknowledged));
+    if (result == wire::Error::Ok) impl_->replyPending = true;
     return result;
 }
 

@@ -61,6 +61,12 @@ public:
     [[nodiscard]] wire::Error Resolve(std::string_view json = "null");
     [[nodiscard]] wire::Error Reject(std::string_view code, std::string_view message,
                                      std::string_view detailsJson = "null");
+    [[nodiscard]] wire::Error ResolveAcknowledged(std::string_view json,
+                                                  ResponseCallback callback);
+    [[nodiscard]] wire::Error RejectAcknowledged(std::string_view code,
+                                                 std::string_view message,
+                                                 std::string_view detailsJson,
+                                                 ResponseCallback callback);
 
 private:
     struct Impl;

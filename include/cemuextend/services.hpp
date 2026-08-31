@@ -117,6 +117,18 @@ enum class WindowState : std::uint16_t { Snapshot = 1 };
 enum class CaptureOperation : std::uint16_t { Open = 1, Read = 2, Close = 3 };
 enum class DiagnosticsOperation : std::uint16_t { Get = 1 };
 
+enum class TimingOperation : std::uint16_t {
+    GetFrameRate = 1,
+    SetFrameRate = 2,
+};
+
+struct TimingFrameRatePayload {
+    BeI32 frequency;
+};
+
+static_assert(sizeof(TimingFrameRatePayload) == 4);
+static_assert(IsWireType<TimingFrameRatePayload>);
+
 enum class GraphicsApi : std::uint32_t {
     Unknown = 0,
     OpenGL = 1,

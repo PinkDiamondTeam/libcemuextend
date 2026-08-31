@@ -30,6 +30,7 @@ struct MockHost {
     bool respond{true};
     bool open{};
     std::deque<std::vector<std::byte>> responses;
+    std::deque<wire::Status> replyStatuses;
     std::optional<transport::RequestHeader> deferred;
 } gHost;
 
@@ -97,7 +98,14 @@ std::int32_t Submit(std::uint32_t session, const void* bytes, std::uint32_t size
     header.correlationId = request.correlationId.get();
     header.serviceId = request.serviceId.get();
     header.operation = request.operation.get();
-    header.status = static_cast<std::uint16_t>(wire::Status::Ok);
+    wire::Status responseStatus = wire::Status::Ok;
+    if (request.serviceId.get() == static_cast<std::uint16_t>(wire::ServiceId::Ui) &&
+        request.operation.get() == static_cast<std::uint16_t>(wire::UiOperation::Reply) &&
+        !gHost.replyStatuses.empty()) {
+        responseStatus = gHost.replyStatuses.front();
+        gHost.replyStatuses.pop_front();
+    }
+    header.status = static_cast<std::uint16_t>(responseStatus);
     if (request.serviceId.get() == static_cast<std::uint16_t>(wire::ServiceId::Ui) &&
         request.operation.get() == static_cast<std::uint16_t>(wire::UiOperation::Create)) {
         wire::UiCreateResponse created{};
@@ -242,6 +250,20 @@ void TestCopyTransportAndBounds() {
         }) == wire::Error::Ok);
     client.Pump();
     CHECK(wrote);
+
+    bool frameRateSet{};
+    CHECK(client.TimingSetFrameRate(144,
+        [&](wire::Status timingStatus, std::span<const std::byte> payload) {
+            CHECK(timingStatus == wire::Status::Ok);
+            CHECK(payload.size() == sizeof(wire::TimingFrameRatePayload));
+            wire::TimingFrameRatePayload value{};
+            std::memcpy(&value, payload.data(), sizeof(value));
+            CHECK(value.frequency.get() == 144);
+            frameRateSet = true;
+        }) == wire::Error::Ok);
+    client.Pump();
+    CHECK(frameRateSet);
+    CHECK(client.TimingSetFrameRate(0) == wire::Error::InvalidArgument);
 
     guest::Request oversized{wire::ServiceId::Core, 2};
     oversized.payload.resize(transport::kMaximumMessageSize);
@@ -484,6 +506,54 @@ void TestUiClientOpenEventsReplyAndCancel() {
     client.Pump();
     CHECK(retryable.Resolve("true") == wire::Error::Ok);
     client.Pump();
+
+    guest::UiCall acknowledged;
+    CHECK(ui.OnCall("reply.acknowledged", [&](guest::UiCall call) {
+        acknowledged = std::move(call);
+    }) == wire::Error::Ok);
+    QueueUiMessage(wire::UiEvent::Call, opened, 48, "reply.acknowledged", "{}");
+    client.Pump();
+    CHECK(acknowledged);
+    std::vector<wire::Status> replyStatuses;
+    gHost.replyStatuses = {wire::Status::Busy, wire::Status::Ok};
+    CHECK(acknowledged.ResolveAcknowledged("true", [&](wire::Status status,
+                                                        std::span<const std::byte>) {
+        replyStatuses.push_back(status);
+    }) == wire::Error::Ok);
+    client.Pump();
+    CHECK(replyStatuses == std::vector<wire::Status>{wire::Status::Busy});
+    CHECK(acknowledged.ResolveAcknowledged("true", [&](wire::Status status,
+                                                        std::span<const std::byte>) {
+        replyStatuses.push_back(status);
+    }) == wire::Error::Ok);
+    client.Pump();
+    CHECK(replyStatuses ==
+          std::vector<wire::Status>({wire::Status::Busy, wire::Status::Ok}));
+    CHECK(acknowledged.Resolve("true") == wire::Error::Busy);
+
+    std::vector<guest::UiCall> saturatedCalls;
+    guest::UiCall otherViewCall;
+    guest::UiHandle overloadErrorHandle{};
+    CHECK(ui.OnCall("reply.saturated", [&](guest::UiCall call) {
+        saturatedCalls.push_back(std::move(call));
+    }) == wire::Error::Ok);
+    ui.OnError([&](guest::UiHandle handle, std::string_view) {
+        overloadErrorHandle = handle;
+    });
+    CHECK(ui.OnCall("reply.other-view", [&](guest::UiCall call) {
+        otherViewCall = std::move(call);
+    }) == wire::Error::Ok);
+    QueueUiMessage(wire::UiEvent::Call, 13, 900, "reply.other-view", "{}");
+    for (std::uint32_t callId = 1'000; callId < 1'064; ++callId)
+        QueueUiMessage(wire::UiEvent::Call, opened, callId, "reply.saturated", "{}");
+    client.Pump();
+    client.Pump();
+    CHECK(saturatedCalls.size() == 63);
+    CHECK(overloadErrorHandle == opened);
+    for (const auto& call : saturatedCalls)
+        CHECK(call.IsCancelled());
+    CHECK(otherViewCall && !otherViewCall.IsCancelled());
+    CHECK(otherViewCall.Resolve("null") == wire::Error::Ok);
 
     CHECK(ui.Emit(opened, "game.state", R"({"paused":false})") == wire::Error::Ok);
     CHECK(ui.SetVisible(opened, false) == wire::Error::Ok);

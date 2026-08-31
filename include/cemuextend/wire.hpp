@@ -130,6 +130,7 @@ enum class ServiceId : std::uint16_t {
     Diagnostics = 9,
     Http = 10,
     Ui = 11,
+    Timing = 12,
 };
 
 } // namespace cemuextend::wire

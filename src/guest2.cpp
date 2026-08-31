@@ -677,5 +677,7 @@ wire::Error Client::CaptureOpen(bool d,ResponseCallback cb){wire::Encoder e;e.U8
 wire::Error Client::CaptureRead(std::uint32_t h,std::uint32_t o,ResponseCallback cb){wire::Encoder e;e.U32(h);e.U32(o);return Send({wire::ServiceId::Capture,2,e.Take(),std::move(cb)});}
 wire::Error Client::CaptureClose(std::uint32_t h,ResponseCallback cb){wire::Encoder e;e.U32(h);return Send({wire::ServiceId::Capture,3,e.Take(),std::move(cb)});}
 wire::Error Client::DiagnosticsGet(ResponseCallback cb){return Send({wire::ServiceId::Diagnostics,1,{},std::move(cb)});}
+wire::Error Client::TimingGetFrameRate(ResponseCallback cb){return Send({wire::ServiceId::Timing,static_cast<std::uint16_t>(wire::TimingOperation::GetFrameRate),{},std::move(cb)});}
+wire::Error Client::TimingSetFrameRate(std::int32_t frequency,ResponseCallback cb){if(frequency<=0)return wire::Error::InvalidArgument;wire::TimingFrameRatePayload payload{};payload.frequency=frequency;Request request{wire::ServiceId::Timing,static_cast<std::uint16_t>(wire::TimingOperation::SetFrameRate),{},std::move(cb)};request.payload.resize(sizeof(payload));std::memcpy(request.payload.data(),&payload,sizeof(payload));return Send(std::move(request));}
 
 } // namespace cemuextend::guest

@@ -186,6 +186,9 @@ public:
                                           ResponseCallback callback);
     [[nodiscard]] wire::Error CaptureClose(std::uint32_t handle, ResponseCallback callback = {});
     [[nodiscard]] wire::Error DiagnosticsGet(ResponseCallback callback);
+    [[nodiscard]] wire::Error TimingGetFrameRate(ResponseCallback callback);
+    [[nodiscard]] wire::Error TimingSetFrameRate(std::int32_t frequency,
+                                                 ResponseCallback callback = {});
 
 private:
     [[nodiscard]] std::uint64_t AddLifetimeObserver(std::function<void()> observer);

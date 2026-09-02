@@ -1,7 +1,9 @@
 #include "cemuextend/services.hpp"
 #include "cemuextend/transport.hpp"
 
+#include <cstddef>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 
 using namespace cemuextend;
@@ -63,6 +65,18 @@ int main() {
     static_assert(sizeof(wire::InputReadRequestV3) == 24);
     static_assert(sizeof(wire::InputSnapshotV3Header) == 168);
     static_assert(sizeof(wire::InputRecordV3) == 36);
+    static_assert(offsetof(wire::InputRecordV3, sequence) == 0);
+    static_assert(offsetof(wire::InputRecordV3, timestampNs) == 8);
+    static_assert(offsetof(wire::InputRecordV3, type) == 16);
+    static_assert(offsetof(wire::InputRecordV3, flags) == 17);
+    static_assert(offsetof(wire::InputRecordV3, usagePage) == 18);
+    static_assert(offsetof(wire::InputRecordV3, usage) == 20);
+    static_assert(offsetof(wire::InputRecordV3, deviceId) == 22);
+    static_assert(offsetof(wire::InputRecordV3, value) == 24);
+    static_assert(offsetof(wire::InputRecordV3, auxiliary) == 28);
+    static_assert(offsetof(wire::InputRecordV3, payloadBytes) == 32);
+    static_assert(sizeof(wire::InputOwnershipV3) == 8);
+    static_assert(sizeof(wire::InputPointerMotionV3) == 28);
     static_assert(sizeof(wire::InputTextChunkV3) == 48);
     static_assert(sizeof(wire::ObservedVpadState) == 60);
     static_assert(sizeof(wire::DiagnosticsPayload) == 72);
@@ -73,6 +87,12 @@ int main() {
     static_assert(sizeof(wire::UiMessageHeader) == 20);
     static_assert(sizeof(wire::UiReplyHeader) == 16);
     static_assert(sizeof(wire::UiBoundsRequest) == 20);
+    static_assert(static_cast<std::uint32_t>(wire::InputBatchFlag::Routed) == 1U << 3U);
+    static_assert(static_cast<std::uint8_t>(wire::InputRecordType::Ownership) == 7);
+    static_assert(static_cast<std::uint8_t>(wire::InputRecordType::PointerMotion) == 8);
+    static_assert(static_cast<std::uint8_t>(wire::InputOwner::Title) == 0);
+    static_assert(static_cast<std::uint8_t>(wire::InputOwner::WebUi) == 1);
+    static_assert(static_cast<std::uint8_t>(wire::InputOwner::None) == 2);
 
     wire::DiagnosticsPayload diagnostics{};
     diagnostics.graphicsApi = static_cast<std::uint32_t>(wire::GraphicsApi::OpenGL);
@@ -105,6 +125,48 @@ int main() {
     CHECK(policy.mode == 1 && policy.cursor == 7);
     CHECK((policy.flags.get() & static_cast<std::uint32_t>(
         wire::PointerPolicyFlag::ConfineToContent)) != 0);
+
+    wire::InputRecordV3 record{};
+    record.sequence = 0x0102030405060708ULL;
+    record.timestampNs = 0x1112131415161718ULL;
+    record.type = static_cast<std::uint8_t>(wire::InputRecordType::PointerMotion);
+    record.deviceId = 0x192a;
+    record.payloadBytes = sizeof(wire::InputPointerMotionV3);
+    const auto* recordBytes = reinterpret_cast<const std::uint8_t*>(&record);
+    CHECK(recordBytes[0] == 0x01 && recordBytes[7] == 0x08);
+    CHECK(recordBytes[8] == 0x11 && recordBytes[15] == 0x18);
+    CHECK(recordBytes[16] == 8);
+    CHECK(recordBytes[22] == 0x19 && recordBytes[23] == 0x2a);
+    CHECK(recordBytes[32] == 0 && recordBytes[35] == sizeof(wire::InputPointerMotionV3));
+
+    wire::InputOwnershipV3 ownership{};
+    ownership.epoch = 0x21222324;
+    ownership.keyboardOwner = static_cast<std::uint8_t>(wire::InputOwner::WebUi);
+    ownership.pointerOwner = static_cast<std::uint8_t>(wire::InputOwner::Title);
+    ownership.textOwner = static_cast<std::uint8_t>(wire::InputOwner::WebUi);
+    ownership.flags = static_cast<std::uint8_t>(wire::InputOwnershipFlag::WebUiTextFocused) |
+        static_cast<std::uint8_t>(wire::InputOwnershipFlag::WebUiPointerCaptured);
+    const auto* ownershipBytes = reinterpret_cast<const std::uint8_t*>(&ownership);
+    CHECK(ownershipBytes[0] == 0x21 && ownershipBytes[3] == 0x24);
+    CHECK(ownershipBytes[4] == 1 && ownershipBytes[5] == 0 && ownershipBytes[6] == 1);
+    CHECK(ownershipBytes[7] == 3);
+
+    wire::InputPointerMotionV3 motion{};
+    motion.x = -2;
+    motion.y = 3;
+    motion.deltaX = -4;
+    motion.deltaY = 5;
+    motion.contentWidth = 3840;
+    motion.contentHeight = 2160;
+    motion.surface = static_cast<std::uint8_t>(wire::PointerSurface::Drc);
+    motion.insideContent = 1;
+    motion.focused = 1;
+    motion.rawRelative = 1;
+    CHECK(motion.x.get() == -2 && motion.y.get() == 3);
+    CHECK(motion.deltaX.get() == -4 && motion.deltaY.get() == 5);
+    CHECK(motion.contentWidth.get() == 3840 && motion.contentHeight.get() == 2160);
+    CHECK(motion.surface == static_cast<std::uint8_t>(wire::PointerSurface::Drc));
+    CHECK(motion.insideContent == 1 && motion.focused == 1 && motion.rawRelative == 1);
 
     wire::ObservedVpadState mapped{};
     mapped.flags = static_cast<std::uint8_t>(wire::MappedInputFlag::ReplacePhysical);

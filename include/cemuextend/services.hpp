@@ -77,6 +77,10 @@ enum class InputBatchFlag : std::uint32_t {
     Baseline = 1U << 0U,
     More = 1U << 1U,
     JournalOverflow = 1U << 2U,
+    // This host supports the ordered ownership and pointer-motion records.
+    // Readers which do not understand these records may skip them using
+    // payloadBytes and continue using the aggregate surface snapshot.
+    Routed = 1U << 3U,
 };
 
 enum class InputRecordType : std::uint8_t {
@@ -86,6 +90,20 @@ enum class InputRecordType : std::uint8_t {
     Focus = 4,
     DeviceReset = 5,
     TextChunk = 6,
+    Ownership = 7,
+    PointerMotion = 8,
+};
+
+enum class InputOwner : std::uint8_t {
+    Title = 0,
+    WebUi = 1,
+    None = 2,
+};
+
+enum class InputOwnershipFlag : std::uint8_t {
+    None = 0,
+    WebUiTextFocused = 1U << 0U,
+    WebUiPointerCaptured = 1U << 1U,
 };
 
 enum class InputRecordFlag : std::uint8_t {
@@ -477,9 +495,11 @@ struct InputSnapshotV3Header {
     std::array<InputSurfaceStateV3, 2> surfaces{};
 };
 
-// payloadBytes bytes immediately follow the header. TextChunk records use
+// payloadBytes bytes immediately follow every record header, allowing older
+// readers to skip record types added to V3. TextChunk records use
 // value/auxiliary as the low/high halves of a transfer ID and carry an
-// InputTextChunkV3 prefix before the UTF-8 bytes.
+// InputTextChunkV3 prefix before the UTF-8 bytes. Ownership and PointerMotion
+// records respectively carry InputOwnershipV3 and InputPointerMotionV3.
 struct InputRecordV3 {
     Be64 sequence;
     Be64 timestampNs;
@@ -487,10 +507,38 @@ struct InputRecordV3 {
     std::uint8_t flags{};
     Be16 usagePage;
     Be16 usage;
-    Be16 reserved16;
+    // Stable host device identity. Zero means that the backend cannot
+    // distinguish physical devices. Reusing this formerly-reserved field
+    // keeps ReadBatchV3 ABI-compatible.
+    Be16 deviceId;
     BeI32 value;
     BeI32 auxiliary;
     Be32 payloadBytes;
+};
+
+// Payload of InputRecordType::Ownership. The record's sequence establishes
+// the exact cutover point for following physical events.
+struct InputOwnershipV3 {
+    Be32 epoch;
+    std::uint8_t keyboardOwner{};
+    std::uint8_t pointerOwner{};
+    std::uint8_t textOwner{};
+    std::uint8_t flags{};
+};
+
+// Payload of InputRecordType::PointerMotion. Consecutive samples may be
+// coalesced only while surface, device and ownership epoch are unchanged.
+struct InputPointerMotionV3 {
+    BeI32 x;
+    BeI32 y;
+    BeI32 deltaX;
+    BeI32 deltaY;
+    Be32 contentWidth;
+    Be32 contentHeight;
+    std::uint8_t surface{};
+    std::uint8_t insideContent{};
+    std::uint8_t focused{};
+    std::uint8_t rawRelative{};
 };
 
 struct InputTextChunkV3 {
@@ -697,6 +745,8 @@ static_assert(sizeof(InputControlV3) == 4);
 static_assert(sizeof(InputSurfaceStateV3) == 56);
 static_assert(sizeof(InputSnapshotV3Header) == 168);
 static_assert(sizeof(InputRecordV3) == 36);
+static_assert(sizeof(InputOwnershipV3) == 8);
+static_assert(sizeof(InputPointerMotionV3) == 28);
 static_assert(sizeof(InputTextChunkV3) == 48);
 static_assert(sizeof(TextInputRequestHeaderV3) == 36);
 static_assert(sizeof(MouseEventPayload) == 44);
@@ -737,6 +787,8 @@ static_assert(IsWireType<InputControlV3>);
 static_assert(IsWireType<InputSurfaceStateV3>);
 static_assert(IsWireType<InputSnapshotV3Header>);
 static_assert(IsWireType<InputRecordV3>);
+static_assert(IsWireType<InputOwnershipV3>);
+static_assert(IsWireType<InputPointerMotionV3>);
 static_assert(IsWireType<InputTextChunkV3>);
 static_assert(IsWireType<TextInputRequestHeaderV3>);
 static_assert(IsWireType<MouseEventPayload>);

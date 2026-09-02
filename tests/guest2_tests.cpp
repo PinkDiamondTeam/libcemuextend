@@ -34,6 +34,7 @@ struct MockHost {
     std::deque<std::vector<std::byte>> responses;
     std::deque<wire::Status> replyStatuses;
     std::optional<transport::RequestHeader> deferred;
+    std::vector<std::byte> inputBatchPayload;
 } gHost;
 
 std::int32_t Query(std::uint32_t query, void* output, std::uint32_t size) {
@@ -128,9 +129,13 @@ std::int32_t Submit(std::uint32_t session, const void* bytes, std::uint32_t size
     if (request.serviceId.get() == static_cast<std::uint16_t>(wire::ServiceId::Ui) &&
         request.operation.get() == static_cast<std::uint16_t>(wire::UiOperation::Create))
         responsePayloadSize = sizeof(wire::UiCreateResponse);
-    if (request.serviceId.get() == static_cast<std::uint16_t>(wire::ServiceId::Input) &&
-        request.operation.get() == static_cast<std::uint16_t>(wire::InputOperation::ReadBatchV3))
-        responsePayloadSize = sizeof(wire::InputSnapshotV3Header);
+    const bool inputRead =
+        request.serviceId.get() == static_cast<std::uint16_t>(wire::ServiceId::Input) &&
+        request.operation.get() == static_cast<std::uint16_t>(wire::InputOperation::ReadBatchV3);
+    if (inputRead)
+        responsePayloadSize = gHost.inputBatchPayload.empty()
+            ? sizeof(wire::InputSnapshotV3Header)
+            : gHost.inputBatchPayload.size();
     std::vector<std::byte> response(sizeof(transport::ResponseHeader) + responsePayloadSize);
     auto& header = *reinterpret_cast<transport::ResponseHeader*>(response.data());
     header.totalSize = static_cast<std::uint32_t>(response.size());
@@ -150,12 +155,16 @@ std::int32_t Submit(std::uint32_t session, const void* bytes, std::uint32_t size
         wire::UiCreateResponse created{};
         created.handle = 12;
         std::memcpy(response.data() + sizeof(header), &created, sizeof(created));
-    } else if (request.serviceId.get() == static_cast<std::uint16_t>(wire::ServiceId::Input) &&
-               request.operation.get() == static_cast<std::uint16_t>(wire::InputOperation::ReadBatchV3)) {
-        wire::InputSnapshotV3Header snapshot{};
-        snapshot.generation = 1;
-        snapshot.flags = static_cast<std::uint32_t>(wire::InputBatchFlag::Baseline);
-        std::memcpy(response.data() + sizeof(header), &snapshot, sizeof(snapshot));
+    } else if (inputRead) {
+        if (!gHost.inputBatchPayload.empty()) {
+            std::memcpy(response.data() + sizeof(header), gHost.inputBatchPayload.data(),
+                        gHost.inputBatchPayload.size());
+        } else {
+            wire::InputSnapshotV3Header snapshot{};
+            snapshot.generation = 1;
+            snapshot.flags = static_cast<std::uint32_t>(wire::InputBatchFlag::Baseline);
+            std::memcpy(response.data() + sizeof(header), &snapshot, sizeof(snapshot));
+        }
     } else if (size > sizeof(request))
         std::memcpy(response.data() + sizeof(header), static_cast<const std::byte*>(bytes) + sizeof(request),
                     size - sizeof(request));
@@ -334,19 +343,94 @@ void TestAbi2FallbackAndV3InputMethods() {
     gHost.supportV3 = true;
     guest::Client modern;
     CHECK(modern.Initialize() == wire::Error::Ok);
+
+    wire::InputSnapshotV3Header routedSnapshot{};
+    routedSnapshot.generation = 2;
+    routedSnapshot.firstSequence = 40;
+    routedSnapshot.nextSequence = 42;
+    routedSnapshot.flags = static_cast<std::uint32_t>(wire::InputBatchFlag::Routed);
+    routedSnapshot.recordCount = 2;
+    routedSnapshot.recordBytes = sizeof(wire::InputRecordV3) * 2 +
+        sizeof(wire::InputOwnershipV3) + sizeof(wire::InputPointerMotionV3);
+    wire::InputRecordV3 ownershipRecord{};
+    ownershipRecord.sequence = 40;
+    ownershipRecord.type = static_cast<std::uint8_t>(wire::InputRecordType::Ownership);
+    ownershipRecord.payloadBytes = sizeof(wire::InputOwnershipV3);
+    wire::InputOwnershipV3 ownership{};
+    ownership.epoch = 7;
+    ownership.keyboardOwner = static_cast<std::uint8_t>(wire::InputOwner::WebUi);
+    ownership.pointerOwner = static_cast<std::uint8_t>(wire::InputOwner::Title);
+    ownership.textOwner = static_cast<std::uint8_t>(wire::InputOwner::WebUi);
+    wire::InputRecordV3 motionRecord{};
+    motionRecord.sequence = 41;
+    motionRecord.type = static_cast<std::uint8_t>(wire::InputRecordType::PointerMotion);
+    motionRecord.deviceId = 12;
+    motionRecord.payloadBytes = sizeof(wire::InputPointerMotionV3);
+    wire::InputPointerMotionV3 motion{};
+    motion.x = 800;
+    motion.y = 450;
+    motion.deltaX = 12;
+    motion.deltaY = -3;
+    motion.contentWidth = 1600;
+    motion.contentHeight = 900;
+    motion.insideContent = 1;
+    AppendWire(gHost.inputBatchPayload, routedSnapshot);
+    AppendWire(gHost.inputBatchPayload, ownershipRecord);
+    AppendWire(gHost.inputBatchPayload, ownership);
+    AppendWire(gHost.inputBatchPayload, motionRecord);
+    AppendWire(gHost.inputBatchPayload, motion);
+    read.maximumBytes = static_cast<std::uint32_t>(gHost.inputBatchPayload.size());
+
     bool received{};
     CHECK(modern.InputReadBatchV3(
               read,
               [&](wire::Status status, std::span<const std::byte> payload) {
                   CHECK(status == wire::Status::Ok);
-                  CHECK(payload.size() == sizeof(wire::InputSnapshotV3Header));
+                  CHECK(payload.size() == gHost.inputBatchPayload.size());
                   wire::InputSnapshotV3Header snapshot{};
                   std::memcpy(&snapshot, payload.data(), sizeof(snapshot));
-                  CHECK(snapshot.generation.get() == 1);
+                  CHECK(snapshot.generation.get() == 2);
+                  CHECK((snapshot.flags.get() & static_cast<std::uint32_t>(
+                      wire::InputBatchFlag::Routed)) != 0);
+                  CHECK(snapshot.recordCount.get() == 2);
+                  std::size_t skipped = sizeof(snapshot);
+                  for (std::uint32_t i = 0; i < snapshot.recordCount.get(); ++i) {
+                      wire::InputRecordV3 unknownRecord{};
+                      std::memcpy(&unknownRecord, payload.data() + skipped,
+                                  sizeof(unknownRecord));
+                      skipped += sizeof(unknownRecord) + unknownRecord.payloadBytes.get();
+                  }
+                  CHECK(skipped == payload.size());
+                  std::size_t offset = sizeof(snapshot);
+                  wire::InputRecordV3 decodedOwnershipRecord{};
+                  std::memcpy(&decodedOwnershipRecord, payload.data() + offset,
+                              sizeof(decodedOwnershipRecord));
+                  offset += sizeof(decodedOwnershipRecord);
+                  CHECK(decodedOwnershipRecord.sequence.get() == 40);
+                  CHECK(decodedOwnershipRecord.type == static_cast<std::uint8_t>(
+                      wire::InputRecordType::Ownership));
+                  wire::InputOwnershipV3 decodedOwnership{};
+                  std::memcpy(&decodedOwnership, payload.data() + offset,
+                              sizeof(decodedOwnership));
+                  offset += sizeof(decodedOwnership);
+                  CHECK(decodedOwnership.epoch.get() == 7);
+                  CHECK(decodedOwnership.keyboardOwner == static_cast<std::uint8_t>(
+                      wire::InputOwner::WebUi));
+                  wire::InputRecordV3 decodedMotionRecord{};
+                  std::memcpy(&decodedMotionRecord, payload.data() + offset,
+                              sizeof(decodedMotionRecord));
+                  offset += sizeof(decodedMotionRecord);
+                  CHECK(decodedMotionRecord.sequence.get() == 41);
+                  CHECK(decodedMotionRecord.deviceId.get() == 12);
+                  wire::InputPointerMotionV3 decodedMotion{};
+                  std::memcpy(&decodedMotion, payload.data() + offset, sizeof(decodedMotion));
+                  CHECK(decodedMotion.x.get() == 800 && decodedMotion.y.get() == 450);
+                  CHECK(decodedMotion.deltaX.get() == 12 && decodedMotion.deltaY.get() == -3);
                   received = true;
               }) == wire::Error::Ok);
     modern.Pump();
     CHECK(received);
+    gHost.inputBatchPayload.clear();
     modern.Shutdown();
 }
 

@@ -91,6 +91,19 @@ struct BeI32 {
     }
 };
 
+struct BeI64 {
+    Be64 value{};
+    constexpr BeI64() = default;
+    constexpr BeI64(std::int64_t input) : value(std::bit_cast<std::uint64_t>(input)) {}
+    constexpr BeI64& operator=(std::int64_t input) noexcept {
+        value = std::bit_cast<std::uint64_t>(input);
+        return *this;
+    }
+    [[nodiscard]] constexpr std::int64_t get() const noexcept {
+        return std::bit_cast<std::int64_t>(value.get());
+    }
+};
+
 template<typename T>
 inline constexpr bool IsWireType = std::is_standard_layout_v<T> &&
     std::is_trivially_copyable_v<T>;
@@ -99,7 +112,9 @@ static_assert(sizeof(Be16) == 2);
 static_assert(sizeof(Be32) == 4);
 static_assert(sizeof(Be64) == 8);
 static_assert(sizeof(BeI32) == 4);
-static_assert(IsWireType<Be16> && IsWireType<Be32> && IsWireType<Be64> && IsWireType<BeI32>);
+static_assert(sizeof(BeI64) == 8);
+static_assert(IsWireType<Be16> && IsWireType<Be32> && IsWireType<Be64> && IsWireType<BeI32> &&
+              IsWireType<BeI64>);
 
 enum class Error : std::int32_t {
     Ok = 0,

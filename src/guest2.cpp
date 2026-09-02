@@ -159,6 +159,9 @@ struct Client::Impl {
     TimeFunction time{};
     std::uint32_t sessionId{};
     std::uint64_t hostBuildId{};
+    std::uint16_t negotiatedMajor{};
+    std::uint16_t negotiatedMinor{};
+    std::uint16_t inputServiceVersion{};
 
     void CompleteAll(wire::Status status) {
         std::vector<ResponseCallback> callbacks;
@@ -245,29 +248,82 @@ wire::Error Client::Initialize(const InitializeOptions& options) {
     impl_->close = platform.close;
     impl_->time = platform.monotonicTimeNs;
 
-    transport::Info info{};
-    const auto queried = static_cast<wire::Error>(impl_->query(
-        static_cast<std::uint32_t>(transport::Query::Info), &info, sizeof(info)));
-    if (queried != wire::Error::Ok)
-        return queried;
-    if (info.abiMajor.get() != transport::kAbiMajor || info.abiMinor.get() < transport::kAbiMinor)
-        return wire::Error::AbiMismatch;
-    if (info.maximumMessageSize.get() < transport::kMaximumMessageSize)
-        return wire::Error::AbiMismatch;
-    constexpr auto requiredFeatures = static_cast<std::uint64_t>(transport::Feature::CopyTransport) |
+    constexpr auto requiredV2Features = static_cast<std::uint64_t>(transport::Feature::CopyTransport) |
         static_cast<std::uint64_t>(transport::Feature::Cancellation) |
         static_cast<std::uint64_t>(transport::Feature::Pagination) |
         static_cast<std::uint64_t>(transport::Feature::PermissionRevocation) |
         static_cast<std::uint64_t>(transport::Feature::MemoryLayoutQuery);
-    if ((info.features.get() & requiredFeatures) != requiredFeatures)
-        return wire::Error::AbiMismatch;
+    constexpr auto requiredV3Features = requiredV2Features |
+        static_cast<std::uint64_t>(transport::Feature::VersionedSessions) |
+        static_cast<std::uint64_t>(transport::Feature::InputSnapshotBatch);
 
-    transport::OpenOptions openOptions{};
-    openOptions.abiMajor = transport::kAbiMajor;
-    openOptions.abiMinor = transport::kAbiMinor;
-    openOptions.maximumPendingRequests = static_cast<std::uint32_t>(options.maximumPendingRequests);
     std::uint32_t session{};
-    const auto opened = static_cast<wire::Error>(impl_->open(&openOptions, sizeof(openOptions), &session));
+    wire::Error opened{wire::Error::NotSupported};
+    std::uint64_t hostBuildId{};
+    std::uint16_t negotiatedMajor{};
+    std::uint16_t negotiatedMinor{};
+    std::uint16_t inputServiceVersion{};
+
+    if (options.preferAbi3) {
+        transport::InfoV3 info{};
+        const auto queried = static_cast<wire::Error>(impl_->query(
+            static_cast<std::uint32_t>(transport::Query::InfoV3), &info, sizeof(info)));
+        if (queried == wire::Error::Ok) {
+            if (info.abiMajor.get() != transport::kLatestAbiMajor ||
+                info.abiMinor.get() < transport::kLatestAbiMinor ||
+                info.minimumAbiMajor.get() > transport::kLatestAbiMajor ||
+                info.maximumMessageSize.get() < transport::kMaximumMessageSize ||
+                (info.features.get() & requiredV3Features) != requiredV3Features ||
+                info.inputServiceVersion.get() < 3) {
+                return wire::Error::AbiMismatch;
+            }
+            transport::OpenOptionsV3 openOptions{};
+            openOptions.abiMajor = transport::kLatestAbiMajor;
+            openOptions.abiMinor = transport::kLatestAbiMinor;
+            openOptions.maximumPendingRequests =
+                static_cast<std::uint32_t>(options.maximumPendingRequests);
+            openOptions.requiredFeatures = requiredV3Features;
+            opened = static_cast<wire::Error>(
+                impl_->open(&openOptions, sizeof(openOptions), &session));
+            if (opened != wire::Error::Ok)
+                return opened;
+            hostBuildId = info.hostBuildId.get();
+            negotiatedMajor = info.abiMajor.get();
+            negotiatedMinor = info.abiMinor.get();
+            inputServiceVersion = info.inputServiceVersion.get();
+        } else if (queried != wire::Error::NotSupported) {
+            return queried;
+        } else if (!options.allowAbi2Fallback) {
+            return wire::Error::AbiMismatch;
+        }
+    }
+
+    if (session == 0) {
+        transport::Info info{};
+        const auto queried = static_cast<wire::Error>(impl_->query(
+            static_cast<std::uint32_t>(transport::Query::Info), &info, sizeof(info)));
+        if (queried != wire::Error::Ok)
+            return queried;
+        if (info.abiMajor.get() != transport::kAbiMajor ||
+            info.abiMinor.get() < transport::kAbiMinor ||
+            info.maximumMessageSize.get() < transport::kMaximumMessageSize ||
+            (info.features.get() & requiredV2Features) != requiredV2Features)
+            return wire::Error::AbiMismatch;
+        transport::OpenOptions openOptions{};
+        openOptions.abiMajor = transport::kAbiMajor;
+        openOptions.abiMinor = transport::kAbiMinor;
+        openOptions.maximumPendingRequests =
+            static_cast<std::uint32_t>(options.maximumPendingRequests);
+        opened = static_cast<wire::Error>(
+            impl_->open(&openOptions, sizeof(openOptions), &session));
+        if (opened != wire::Error::Ok)
+            return opened;
+        hostBuildId = info.hostBuildId.get();
+        negotiatedMajor = info.abiMajor.get();
+        negotiatedMinor = info.abiMinor.get();
+        inputServiceVersion = 2;
+    }
+
     if (opened != wire::Error::Ok)
         return opened;
     if (session == 0) {
@@ -275,7 +331,10 @@ wire::Error Client::Initialize(const InitializeOptions& options) {
     }
 
     impl_->sessionId = session;
-    impl_->hostBuildId = info.hostBuildId.get();
+    impl_->hostBuildId = hostBuildId;
+    impl_->negotiatedMajor = negotiatedMajor;
+    impl_->negotiatedMinor = negotiatedMinor;
+    impl_->inputServiceVersion = inputServiceVersion;
     impl_->maximumQueuedRequests = options.maximumQueuedRequests;
     impl_->maximumPendingRequests = options.maximumPendingRequests;
     impl_->requestTimeoutNs = options.requestTimeoutNs;
@@ -496,7 +555,7 @@ void Client::Pump() {
 
 bool Client::IsConnected() const noexcept { return impl_->connected.load(std::memory_order_acquire); }
 Version Client::HostVersion() const noexcept {
-    return {transport::kAbiMajor, transport::kAbiMinor, impl_->hostBuildId};
+    return {impl_->negotiatedMajor, impl_->negotiatedMinor, impl_->hostBuildId};
 }
 Statistics Client::GetStatistics() const noexcept {
     std::lock_guard lock(impl_->mutex);
@@ -654,6 +713,8 @@ wire::Error Client::InputInjectMapped(std::uint8_t c, const wire::ObservedVpadSt
 wire::Error Client::InputGetObserved(std::uint8_t c,ResponseCallback cb){if(c>=2)return wire::Error::InvalidArgument;wire::Encoder e;e.U8(c);return Send({wire::ServiceId::Input,3,e.Take(),std::move(cb)});}
 wire::Error Client::InputGetHostMouse(ResponseCallback cb){return Send({wire::ServiceId::Input,4,{},std::move(cb)});}
 wire::Error Client::InputSetTextInput(const wire::TextInputRequestHeader& h,std::string_view text,ResponseCallback cb){if(text.size()!=h.textBytes.get())return wire::Error::InvalidArgument;Request r{wire::ServiceId::Input,5,{},std::move(cb)};r.payload.resize(sizeof(h)+text.size());std::memcpy(r.payload.data(),&h,sizeof(h));if(!text.empty())std::memcpy(r.payload.data()+sizeof(h),text.data(),text.size());return Send(std::move(r));}
+wire::Error Client::InputReadBatchV3(const wire::InputReadRequestV3& request,ResponseCallback cb){if(impl_->negotiatedMajor<3)return wire::Error::NotSupported;const auto maximum=request.maximumBytes.get();if(maximum<sizeof(wire::InputSnapshotV3Header)||maximum>transport::kMaximumMessageSize-sizeof(transport::ResponseHeader))return wire::Error::InvalidArgument;Request r{wire::ServiceId::Input,static_cast<std::uint16_t>(wire::InputOperation::ReadBatchV3),{},std::move(cb)};r.payload.resize(sizeof(request));std::memcpy(r.payload.data(),&request,sizeof(request));return Send(std::move(r));}
+wire::Error Client::InputSetTextInputV3(const wire::TextInputRequestHeaderV3& h,std::string_view text,ResponseCallback cb){if(impl_->negotiatedMajor<3)return wire::Error::NotSupported;if(text.size()!=h.initialTextBytes.get())return wire::Error::InvalidArgument;Request r{wire::ServiceId::Input,static_cast<std::uint16_t>(wire::InputOperation::SetTextInputV3),{},std::move(cb)};r.payload.resize(sizeof(h)+text.size());std::memcpy(r.payload.data(),&h,sizeof(h));if(!text.empty())std::memcpy(r.payload.data()+sizeof(h),text.data(),text.size());return Send(std::move(r));}
 wire::Error Client::Log(wire::LogLevel l, std::string_view m, ResponseCallback cb) { wire::Encoder e; e.U8(static_cast<std::uint8_t>(l)); if(!e.String(m))return wire::Error::TooLarge; return Send({wire::ServiceId::Logging,1,e.Take(),std::move(cb)}); }
 wire::Error Client::ConfigurationGet(std::string_view k, ResponseCallback cb) { wire::Encoder e; if(!e.String(k))return wire::Error::TooLarge; return Send({wire::ServiceId::Configuration,1,e.Take(),std::move(cb)}); }
 wire::Error Client::ConfigurationSet(std::string_view k, wire::ValueType t, std::span<const std::byte> v, ResponseCallback cb) { wire::Encoder e; if(!e.String(k))return wire::Error::TooLarge; e.U8(static_cast<std::uint8_t>(t)); e.U32(static_cast<std::uint32_t>(v.size())); e.Bytes(v); return Send({wire::ServiceId::Configuration,2,e.Take(),std::move(cb)}); }

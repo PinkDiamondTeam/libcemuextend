@@ -53,6 +53,8 @@ enum class InputOperation : std::uint16_t {
     GetObserved = 3,
     GetHostMouse = 4,
     SetTextInput = 5,
+    ReadBatchV3 = 6,
+    SetTextInputV3 = 7,
 };
 
 enum class InputEvent : std::uint16_t {
@@ -68,6 +70,38 @@ enum class TextInputFlag : std::uint8_t {
     None = 0,
     Active = 1U << 0,
     Multiline = 1U << 1,
+};
+
+enum class InputBatchFlag : std::uint32_t {
+    None = 0,
+    Baseline = 1U << 0U,
+    More = 1U << 1U,
+    JournalOverflow = 1U << 2U,
+};
+
+enum class InputRecordType : std::uint8_t {
+    Key = 1,
+    MouseButton = 2,
+    MouseWheel = 3,
+    Focus = 4,
+    DeviceReset = 5,
+    TextChunk = 6,
+};
+
+enum class InputRecordFlag : std::uint8_t {
+    None = 0,
+    Pressed = 1U << 0U,
+    TextBegin = 1U << 1U,
+    TextEnd = 1U << 2U,
+    TextCommit = 1U << 3U,
+    TextPreedit = 1U << 4U,
+};
+
+enum class InputUsagePage : std::uint16_t {
+    GenericDesktop = 0x0001,
+    Keyboard = 0x0007,
+    Button = 0x0009,
+    Consumer = 0x000c,
 };
 
 enum class InputState : std::uint16_t {
@@ -400,6 +434,88 @@ struct TextCompositionEventHeader {
     std::array<std::byte, 3> reserved{};
 };
 
+// ABI 3 input is a pull snapshot plus an acknowledged ordered record stream.
+// A response may be followed immediately by another request when More is set.
+struct InputReadRequestV3 {
+    Be64 generation;
+    Be64 acknowledgedSequence;
+    Be32 maximumBytes;
+    Be32 flags;
+};
+
+struct InputControlV3 {
+    Be16 usagePage;
+    Be16 usage;
+};
+
+struct InputSurfaceStateV3 {
+    BeI32 x;
+    BeI32 y;
+    Be32 contentWidth;
+    Be32 contentHeight;
+    BeI64 motionX;
+    BeI64 motionY;
+    BeI64 wheelXQ16;
+    BeI64 wheelYQ16;
+    Be32 buttons;
+    std::uint8_t surface{};
+    std::uint8_t insideContent{};
+    std::uint8_t focused{};
+    std::uint8_t rawRelative{};
+};
+
+struct InputSnapshotV3Header {
+    Be64 generation;
+    Be64 firstSequence;
+    Be64 nextSequence;
+    Be64 captureTimeNs;
+    Be64 oldestCaptureAgeNs;
+    Be32 flags;
+    Be32 pressedControlCount;
+    Be32 recordCount;
+    Be32 recordBytes;
+    std::array<InputSurfaceStateV3, 2> surfaces{};
+};
+
+// payloadBytes bytes immediately follow the header. TextChunk records use
+// value/auxiliary as the low/high halves of a transfer ID and carry an
+// InputTextChunkV3 prefix before the UTF-8 bytes.
+struct InputRecordV3 {
+    Be64 sequence;
+    Be64 timestampNs;
+    std::uint8_t type{};
+    std::uint8_t flags{};
+    Be16 usagePage;
+    Be16 usage;
+    Be16 reserved16;
+    BeI32 value;
+    BeI32 auxiliary;
+    Be32 payloadBytes;
+};
+
+struct InputTextChunkV3 {
+    Be64 transferId;
+    Be64 totalBytes;
+    Be64 offset;
+    Be32 requestId;
+    Be32 revision;
+    Be32 preeditStart;
+    Be32 preeditCursor;
+    Be32 selectionStart;
+    Be32 selectionEnd;
+};
+
+struct TextInputRequestHeaderV3 {
+    Be32 requestId;
+    Be32 maximumLength;
+    BeI32 caretX;
+    BeI32 caretY;
+    BeI32 lineHeight;
+    Be64 initialTextBytes;
+    std::uint8_t flags{};
+    std::array<std::byte, 7> reserved{};
+};
+
 struct MouseEventPayload {
     EventIdentity identity;
     BeI32 deltaX;
@@ -576,6 +692,13 @@ static_assert(sizeof(KeyboardEventPayload) == 28);
 static_assert(sizeof(TextEventPayload) == 32);
 static_assert(sizeof(TextInputRequestHeader) == 28);
 static_assert(sizeof(TextCompositionEventHeader) == 60);
+static_assert(sizeof(InputReadRequestV3) == 24);
+static_assert(sizeof(InputControlV3) == 4);
+static_assert(sizeof(InputSurfaceStateV3) == 56);
+static_assert(sizeof(InputSnapshotV3Header) == 168);
+static_assert(sizeof(InputRecordV3) == 36);
+static_assert(sizeof(InputTextChunkV3) == 48);
+static_assert(sizeof(TextInputRequestHeaderV3) == 36);
 static_assert(sizeof(MouseEventPayload) == 44);
 static_assert(sizeof(MouseEventPayloadV2) == 76);
 static_assert(sizeof(PointerPolicyPayload) == 8);
@@ -609,6 +732,13 @@ static_assert(IsWireType<KeyboardEventPayload>);
 static_assert(IsWireType<TextEventPayload>);
 static_assert(IsWireType<TextInputRequestHeader>);
 static_assert(IsWireType<TextCompositionEventHeader>);
+static_assert(IsWireType<InputReadRequestV3>);
+static_assert(IsWireType<InputControlV3>);
+static_assert(IsWireType<InputSurfaceStateV3>);
+static_assert(IsWireType<InputSnapshotV3Header>);
+static_assert(IsWireType<InputRecordV3>);
+static_assert(IsWireType<InputTextChunkV3>);
+static_assert(IsWireType<TextInputRequestHeaderV3>);
 static_assert(IsWireType<MouseEventPayload>);
 static_assert(IsWireType<MouseEventPayloadV2>);
 static_assert(IsWireType<PointerPolicyPayload>);

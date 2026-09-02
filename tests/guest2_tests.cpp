@@ -29,6 +29,8 @@ struct MockHost {
     std::uint32_t submissions{};
     bool respond{true};
     bool open{};
+    bool supportV3{true};
+    std::uint16_t openedMajor{};
     std::deque<std::vector<std::byte>> responses;
     std::deque<wire::Status> replyStatuses;
     std::optional<transport::RequestHeader> deferred;
@@ -46,9 +48,36 @@ std::int32_t Query(std::uint32_t query, void* output, std::uint32_t size) {
         std::memcpy(output, &layout, sizeof(layout));
         return 0;
     }
+    if (query == static_cast<std::uint32_t>(transport::Query::InfoV3)) {
+        if (!gHost.supportV3)
+            return static_cast<std::int32_t>(wire::Error::NotSupported);
+        if (size < sizeof(transport::InfoV3))
+            return static_cast<std::int32_t>(wire::Error::InvalidArgument);
+        transport::InfoV3 info{};
+        info.abiMajor = transport::kLatestAbiMajor;
+        info.abiMinor = transport::kLatestAbiMinor;
+        info.minimumAbiMajor = transport::kAbiMajor;
+        info.minimumAbiMinor = transport::kAbiMinor;
+        info.maximumMessageSize = transport::kMaximumMessageSize;
+        info.maximumResponseQueue = transport::kMaximumResponseQueue;
+        info.maximumPageEntries = transport::kMaximumPageEntries;
+        info.maximumInputJournalBytes = 16U * 1024U * 1024U;
+        info.hostBuildId = 0x1122334455667788ULL;
+        info.features = static_cast<std::uint64_t>(transport::Feature::CopyTransport) |
+            static_cast<std::uint64_t>(transport::Feature::Cancellation) |
+            static_cast<std::uint64_t>(transport::Feature::Pagination) |
+            static_cast<std::uint64_t>(transport::Feature::PermissionRevocation) |
+            static_cast<std::uint64_t>(transport::Feature::MemoryLayoutQuery) |
+            static_cast<std::uint64_t>(transport::Feature::VersionedSessions) |
+            static_cast<std::uint64_t>(transport::Feature::InputSnapshotBatch);
+        info.coreServiceVersion = 1;
+        info.inputServiceVersion = 3;
+        std::memcpy(output, &info, sizeof(info));
+        return 0;
+    }
     if (query != static_cast<std::uint32_t>(transport::Query::Info) ||
         size < sizeof(transport::Info))
-        return static_cast<std::int32_t>(wire::Error::InvalidArgument);
+        return static_cast<std::int32_t>(wire::Error::NotSupported);
     transport::Info info{};
     info.abiMajor = transport::kAbiMajor;
     info.abiMinor = transport::kAbiMinor;
@@ -67,12 +96,19 @@ std::int32_t Query(std::uint32_t query, void* output, std::uint32_t size) {
 }
 
 std::int32_t Open(const void* bytes, std::uint32_t size, std::uint32_t* session) {
-    if (size != sizeof(transport::OpenOptions) || gHost.open)
+    if (gHost.open)
         return static_cast<std::int32_t>(wire::Error::Busy);
-    const auto& options = *static_cast<const transport::OpenOptions*>(bytes);
-    if (options.abiMajor.get() != 2)
+    std::uint16_t major{};
+    if (size == sizeof(transport::OpenOptions))
+        major = static_cast<const transport::OpenOptions*>(bytes)->abiMajor.get();
+    else if (size == sizeof(transport::OpenOptionsV3))
+        major = static_cast<const transport::OpenOptionsV3*>(bytes)->abiMajor.get();
+    else
+        return static_cast<std::int32_t>(wire::Error::InvalidArgument);
+    if (major != 2 && (!gHost.supportV3 || major != 3))
         return static_cast<std::int32_t>(wire::Error::AbiMismatch);
     gHost.open = true;
+    gHost.openedMajor = major;
     *session = gHost.session;
     return 0;
 }
@@ -92,6 +128,9 @@ std::int32_t Submit(std::uint32_t session, const void* bytes, std::uint32_t size
     if (request.serviceId.get() == static_cast<std::uint16_t>(wire::ServiceId::Ui) &&
         request.operation.get() == static_cast<std::uint16_t>(wire::UiOperation::Create))
         responsePayloadSize = sizeof(wire::UiCreateResponse);
+    if (request.serviceId.get() == static_cast<std::uint16_t>(wire::ServiceId::Input) &&
+        request.operation.get() == static_cast<std::uint16_t>(wire::InputOperation::ReadBatchV3))
+        responsePayloadSize = sizeof(wire::InputSnapshotV3Header);
     std::vector<std::byte> response(sizeof(transport::ResponseHeader) + responsePayloadSize);
     auto& header = *reinterpret_cast<transport::ResponseHeader*>(response.data());
     header.totalSize = static_cast<std::uint32_t>(response.size());
@@ -111,6 +150,12 @@ std::int32_t Submit(std::uint32_t session, const void* bytes, std::uint32_t size
         wire::UiCreateResponse created{};
         created.handle = 12;
         std::memcpy(response.data() + sizeof(header), &created, sizeof(created));
+    } else if (request.serviceId.get() == static_cast<std::uint16_t>(wire::ServiceId::Input) &&
+               request.operation.get() == static_cast<std::uint16_t>(wire::InputOperation::ReadBatchV3)) {
+        wire::InputSnapshotV3Header snapshot{};
+        snapshot.generation = 1;
+        snapshot.flags = static_cast<std::uint32_t>(wire::InputBatchFlag::Baseline);
+        std::memcpy(response.data() + sizeof(header), &snapshot, sizeof(snapshot));
     } else if (size > sizeof(request))
         std::memcpy(response.data() + sizeof(header), static_cast<const std::byte*>(bytes) + sizeof(request),
                     size - sizeof(request));
@@ -160,6 +205,7 @@ std::int32_t Cancel(std::uint32_t session, std::uint32_t correlation) {
 std::int32_t Close(std::uint32_t session) {
     CHECK(session == gHost.session);
     gHost.open = false;
+    gHost.openedMajor = 0;
     gHost.responses.clear();
     gHost.deferred.reset();
     return 0;
@@ -216,7 +262,7 @@ void TestCopyTransportAndBounds() {
     guest::InitializeOptions options;
     options.maximumQueuedRequests = 2;
     CHECK(client.Initialize(options) == wire::Error::Ok);
-    CHECK(client.HostVersion().major == 2);
+    CHECK(client.HostVersion().major == 3);
     CHECK(client.HostVersion().buildId == 0x1122334455667788ULL);
     bool pinged{};
     CHECK(client.Ping(0xfeedfaceULL, [&](wire::Status status, std::span<const std::byte> payload) {
@@ -269,6 +315,39 @@ void TestCopyTransportAndBounds() {
     oversized.payload.resize(transport::kMaximumMessageSize);
     CHECK(client.Send(std::move(oversized)) == wire::Error::TooLarge);
     client.Shutdown();
+}
+
+void TestAbi2FallbackAndV3InputMethods() {
+    gHost.supportV3 = false;
+    guest::Client legacy;
+    CHECK(legacy.Initialize() == wire::Error::Ok);
+    CHECK(legacy.HostVersion().major == 2);
+    wire::InputReadRequestV3 read{};
+    read.maximumBytes = sizeof(wire::InputSnapshotV3Header);
+    CHECK(legacy.InputReadBatchV3(read, {}) == wire::Error::NotSupported);
+    legacy.Shutdown();
+
+    guest::InitializeOptions strictOptions;
+    strictOptions.allowAbi2Fallback = false;
+    CHECK(legacy.Initialize(strictOptions) == wire::Error::AbiMismatch);
+
+    gHost.supportV3 = true;
+    guest::Client modern;
+    CHECK(modern.Initialize() == wire::Error::Ok);
+    bool received{};
+    CHECK(modern.InputReadBatchV3(
+              read,
+              [&](wire::Status status, std::span<const std::byte> payload) {
+                  CHECK(status == wire::Status::Ok);
+                  CHECK(payload.size() == sizeof(wire::InputSnapshotV3Header));
+                  wire::InputSnapshotV3Header snapshot{};
+                  std::memcpy(&snapshot, payload.data(), sizeof(snapshot));
+                  CHECK(snapshot.generation.get() == 1);
+                  received = true;
+              }) == wire::Error::Ok);
+    modern.Pump();
+    CHECK(received);
+    modern.Shutdown();
 }
 
 void TestCancelTimeoutAndCallbackShutdown() {
@@ -621,6 +700,7 @@ void TestUiClientLifetimeAndExclusiveSubscription() {
 int main() {
     Configure();
     TestCopyTransportAndBounds();
+    TestAbi2FallbackAndV3InputMethods();
     TestCancelTimeoutAndCallbackShutdown();
     TestProtocolDisconnectCanReconnect();
     TestDispatchBudget();

@@ -115,6 +115,8 @@ struct InitializeOptions {
     std::size_t maximumQueuedRequests{128};
     std::size_t maximumPendingRequests{128};
     std::uint64_t requestTimeoutNs{5'000'000'000ULL};
+    bool preferAbi3{true};
+    bool allowAbi2Fallback{true};
 };
 
 class Client {
@@ -150,6 +152,11 @@ public:
     [[nodiscard]] wire::Error InputGetHostMouse(ResponseCallback callback);
     [[nodiscard]] wire::Error InputSetTextInput(
         const wire::TextInputRequestHeader& header,
+        std::string_view initialText, ResponseCallback callback);
+    [[nodiscard]] wire::Error InputReadBatchV3(
+        const wire::InputReadRequestV3& request, ResponseCallback callback);
+    [[nodiscard]] wire::Error InputSetTextInputV3(
+        const wire::TextInputRequestHeaderV3& header,
         std::string_view initialText, ResponseCallback callback);
     [[nodiscard]] wire::Error Log(wire::LogLevel level, std::string_view message,
                                   ResponseCallback callback = {});

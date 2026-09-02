@@ -47,15 +47,23 @@ int main() {
 
     static_assert(transport::kAbiMajor == 2);
     static_assert(transport::kAbiMinor == 3);
+    static_assert(transport::kLatestAbiMajor == 3);
+    static_assert(transport::kLatestAbiMinor == 0);
     static_assert(transport::kMaximumMessageSize == 64U * 1024U);
     static_assert(sizeof(transport::RequestHeader) == 16);
     static_assert(sizeof(transport::ResponseHeader) == 16);
     static_assert(sizeof(transport::MemoryLayout) == 16);
+    static_assert(sizeof(transport::InfoV3) == 64);
+    static_assert(sizeof(transport::OpenOptionsV3) == 24);
     static_assert(sizeof(wire::TextEventPayload) == 32);
     static_assert(sizeof(wire::TextInputRequestHeader) == 28);
     static_assert(sizeof(wire::TextCompositionEventHeader) == 60);
     static_assert(sizeof(wire::MouseEventPayloadV2) == 76);
     static_assert(sizeof(wire::PointerPolicyPayload) == 8);
+    static_assert(sizeof(wire::InputReadRequestV3) == 24);
+    static_assert(sizeof(wire::InputSnapshotV3Header) == 168);
+    static_assert(sizeof(wire::InputRecordV3) == 36);
+    static_assert(sizeof(wire::InputTextChunkV3) == 48);
     static_assert(sizeof(wire::ObservedVpadState) == 60);
     static_assert(sizeof(wire::DiagnosticsPayload) == 72);
     static_assert(static_cast<std::uint16_t>(wire::ServiceId::Ui) == 11);

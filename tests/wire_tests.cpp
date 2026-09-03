@@ -18,12 +18,16 @@ namespace {
 
 int main() {
     wire::Be16 value16{0x1234};
+    wire::BeI16 signedValue16{-12345};
     wire::Be32 value32{0x12345678};
     wire::Be64 value64{0x0123456789abcdefULL};
     const auto* bytes16 = reinterpret_cast<const std::uint8_t*>(&value16);
     const auto* bytes32 = reinterpret_cast<const std::uint8_t*>(&value32);
     const auto* bytes64 = reinterpret_cast<const std::uint8_t*>(&value64);
     CHECK(bytes16[0] == 0x12 && bytes16[1] == 0x34 && value16.get() == 0x1234);
+    const auto* signedBytes16 = reinterpret_cast<const std::uint8_t*>(&signedValue16);
+    CHECK(signedBytes16[0] == 0xcf && signedBytes16[1] == 0xc7 &&
+          signedValue16.get() == -12345);
     CHECK(bytes32[0] == 0x12 && bytes32[3] == 0x78 && value32.get() == 0x12345678);
     CHECK(bytes64[0] == 0x01 && bytes64[7] == 0xef &&
           value64.get() == 0x0123456789abcdefULL);
@@ -147,6 +151,30 @@ int main() {
     CHECK(recordBytes[16] == 8);
     CHECK(recordBytes[22] == 0x19 && recordBytes[23] == 0x2a);
     CHECK(recordBytes[32] == 0 && recordBytes[35] == sizeof(wire::InputPointerMotionV3));
+
+    wire::TextActionEventHeader textAction{};
+    textAction.requestId = 0x10203040;
+    textAction.revision = 0x50607080;
+    textAction.textBytes = 3;
+    textAction.action = static_cast<std::uint8_t>(wire::TextAction::Commit);
+    const auto* textActionBytes = reinterpret_cast<const std::uint8_t*>(&textAction);
+    CHECK(textActionBytes[24] == 0x10 && textActionBytes[27] == 0x40);
+    CHECK(textActionBytes[28] == 0x50 && textActionBytes[31] == 0x80);
+    CHECK(textActionBytes[32] == 0 && textActionBytes[35] == 3);
+    CHECK(textActionBytes[36] == static_cast<std::uint8_t>(wire::TextAction::Commit));
+
+    wire::MicrophoneReadResponse microphone{};
+    microphone.handle = 0x01020304;
+    microphone.sampleCount = 96;
+    microphone.droppedSamples = 7;
+    microphone.captureTimeNs = 0x1112131415161718ULL;
+    microphone.flags = static_cast<std::uint8_t>(wire::MicrophoneReadFlag::Discontinuity);
+    const auto* microphoneBytes = reinterpret_cast<const std::uint8_t*>(&microphone);
+    CHECK(microphoneBytes[0] == 0x01 && microphoneBytes[3] == 0x04);
+    CHECK(microphoneBytes[4] == 0 && microphoneBytes[7] == 96);
+    CHECK(microphoneBytes[12] == 0x11 && microphoneBytes[19] == 0x18);
+    CHECK(microphoneBytes[20] ==
+          static_cast<std::uint8_t>(wire::MicrophoneReadFlag::Discontinuity));
 
     wire::InputOwnershipV3 ownership{};
     ownership.epoch = 0x21222324;

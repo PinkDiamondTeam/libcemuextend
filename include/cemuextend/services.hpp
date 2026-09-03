@@ -71,6 +71,7 @@ enum class TextInputFlag : std::uint8_t {
     None = 0,
     Active = 1U << 0,
     Multiline = 1U << 1,
+    TextActions = 1U << 2,
 };
 
 enum class InputBatchFlag : std::uint32_t {

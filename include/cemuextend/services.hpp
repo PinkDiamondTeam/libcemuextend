@@ -64,6 +64,7 @@ enum class InputEvent : std::uint16_t {
     MouseV2 = 4,
     Text = 5,
     TextComposition = 6,
+    TextAction = 7,
 };
 
 enum class TextInputFlag : std::uint8_t {
@@ -92,6 +93,12 @@ enum class InputRecordType : std::uint8_t {
     TextChunk = 6,
     Ownership = 7,
     PointerMotion = 8,
+    TextAction = 9,
+};
+
+enum class TextAction : std::uint8_t {
+    Commit = 1,
+    Cancel = 2,
 };
 
 enum class InputOwner : std::uint8_t {
@@ -216,6 +223,22 @@ enum class MediaOperation : std::uint16_t {
 enum class MediaControl : std::uint8_t { Play = 1, Pause = 2, Seek = 3, Previous = 4, Next = 5, Stop = 6 };
 enum class MediaState : std::uint8_t { Opening = 0, Playing = 1, Paused = 2, Ended = 3, Failed = 4, Closed = 5 };
 enum class MediaFrameState : std::uint8_t { Pending = 0, Ready = 1, Superseded = 2, Ended = 3, Failed = 4 };
+
+enum class MicrophoneOperation : std::uint16_t {
+    Probe = 1,
+    Open = 2,
+    Read = 3,
+    Close = 4,
+};
+
+enum class MicrophoneSampleFormat : std::uint8_t {
+    PcmS16BigEndian = 1,
+};
+
+enum class MicrophoneReadFlag : std::uint8_t {
+    None = 0,
+    Discontinuity = 1U << 0U,
+};
 
 enum class UiOperation : std::uint16_t {
     Create = 1,
@@ -462,6 +485,17 @@ struct TextCompositionEventHeader {
     Be32 selectionStart;
     Be32 selectionEnd;
     std::uint8_t flags{};
+    std::array<std::byte, 3> reserved{};
+};
+
+// Emitted only after the native IME has declined to consume Enter or Escape.
+// textBytes UTF-8 bytes containing the final committed value follow the header.
+struct TextActionEventHeader {
+    EventIdentity identity;
+    Be32 requestId;
+    Be32 revision;
+    Be32 textBytes;
+    std::uint8_t action{};
     std::array<std::byte, 3> reserved{};
 };
 
@@ -778,6 +812,47 @@ struct MediaReadFrameResponse {
     std::array<std::byte, 3> reserved{};
 };
 
+struct MicrophoneProbeResponse {
+    Be32 sampleRate;
+    Be16 channels;
+    Be16 maximumReadSamples;
+    std::uint8_t format{};
+    std::array<std::byte, 3> reserved{};
+};
+
+struct MicrophoneOpenRequest {
+    Be32 sampleRate;
+    Be16 channels;
+    Be16 targetLatencySamples;
+    std::uint8_t format{};
+    std::array<std::byte, 3> reserved{};
+};
+
+struct MicrophoneOpenResponse {
+    Be32 handle;
+    Be32 sampleRate;
+    Be16 channels;
+    Be16 maximumReadSamples;
+    std::uint8_t format{};
+    std::array<std::byte, 3> reserved{};
+};
+
+struct MicrophoneReadRequest {
+    Be32 handle;
+    Be16 maximumSamples;
+    Be16 reserved{};
+};
+
+// sampleCount BeI16 samples immediately follow this fixed header.
+struct MicrophoneReadResponse {
+    Be32 handle;
+    Be32 sampleCount;
+    Be32 droppedSamples;
+    Be64 captureTimeNs;
+    std::uint8_t flags{};
+    std::array<std::byte, 3> reserved{};
+};
+
 struct FileStatPayload {
     Be64 size;
     Be64 modifiedTimeNs;
@@ -792,6 +867,7 @@ static_assert(sizeof(KeyboardEventPayload) == 28);
 static_assert(sizeof(TextEventPayload) == 32);
 static_assert(sizeof(TextInputRequestHeader) == 28);
 static_assert(sizeof(TextCompositionEventHeader) == 60);
+static_assert(sizeof(TextActionEventHeader) == 40);
 static_assert(sizeof(InputReadRequestV3) == 24);
 static_assert(sizeof(InputControlV3) == 4);
 static_assert(sizeof(InputSurfaceStateV3) == 56);
@@ -822,6 +898,11 @@ static_assert(sizeof(MediaStatusRequest) == 8);
 static_assert(sizeof(MediaStatusResponse) == 44);
 static_assert(sizeof(MediaReadFrameRequest) == 16);
 static_assert(sizeof(MediaReadFrameResponse) == 32);
+static_assert(sizeof(MicrophoneProbeResponse) == 12);
+static_assert(sizeof(MicrophoneOpenRequest) == 12);
+static_assert(sizeof(MicrophoneOpenResponse) == 16);
+static_assert(sizeof(MicrophoneReadRequest) == 8);
+static_assert(sizeof(MicrophoneReadResponse) == 24);
 static_assert(sizeof(UiCreateRequestHeader) == 20);
 static_assert(sizeof(UiCreateResponse) == 4);
 static_assert(sizeof(UiMessageHeader) == 20);
@@ -841,6 +922,7 @@ static_assert(IsWireType<KeyboardEventPayload>);
 static_assert(IsWireType<TextEventPayload>);
 static_assert(IsWireType<TextInputRequestHeader>);
 static_assert(IsWireType<TextCompositionEventHeader>);
+static_assert(IsWireType<TextActionEventHeader>);
 static_assert(IsWireType<InputReadRequestV3>);
 static_assert(IsWireType<InputControlV3>);
 static_assert(IsWireType<InputSurfaceStateV3>);

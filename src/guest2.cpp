@@ -746,5 +746,9 @@ wire::Error Client::MediaControl(const wire::MediaControlRequest& h,ResponseCall
 wire::Error Client::MediaStatus(std::uint32_t h,ResponseCallback cb){wire::MediaStatusRequest p{};p.handle=h;Request r{wire::ServiceId::Media,static_cast<std::uint16_t>(wire::MediaOperation::Status),{},std::move(cb)};r.payload.resize(sizeof(p));std::memcpy(r.payload.data(),&p,sizeof(p));return Send(std::move(r));}
 wire::Error Client::MediaReadFrame(const wire::MediaReadFrameRequest& h,ResponseCallback cb){Request r{wire::ServiceId::Media,static_cast<std::uint16_t>(wire::MediaOperation::ReadFrame),{},std::move(cb)};r.payload.resize(sizeof(h));std::memcpy(r.payload.data(),&h,sizeof(h));return Send(std::move(r));}
 wire::Error Client::MediaClose(std::uint32_t h,ResponseCallback cb){wire::Encoder e;e.U32(h);return Send({wire::ServiceId::Media,static_cast<std::uint16_t>(wire::MediaOperation::Close),e.Take(),std::move(cb)});}
+wire::Error Client::MicrophoneProbe(ResponseCallback cb){return Send({wire::ServiceId::Microphone,static_cast<std::uint16_t>(wire::MicrophoneOperation::Probe),{},std::move(cb)});}
+wire::Error Client::MicrophoneOpen(const wire::MicrophoneOpenRequest& h,ResponseCallback cb){Request r{wire::ServiceId::Microphone,static_cast<std::uint16_t>(wire::MicrophoneOperation::Open),{},std::move(cb)};r.payload.resize(sizeof(h));std::memcpy(r.payload.data(),&h,sizeof(h));return Send(std::move(r));}
+wire::Error Client::MicrophoneRead(const wire::MicrophoneReadRequest& h,ResponseCallback cb){Request r{wire::ServiceId::Microphone,static_cast<std::uint16_t>(wire::MicrophoneOperation::Read),{},std::move(cb)};r.payload.resize(sizeof(h));std::memcpy(r.payload.data(),&h,sizeof(h));return Send(std::move(r));}
+wire::Error Client::MicrophoneClose(std::uint32_t h,ResponseCallback cb){wire::Encoder e;e.U32(h);return Send({wire::ServiceId::Microphone,static_cast<std::uint16_t>(wire::MicrophoneOperation::Close),e.Take(),std::move(cb)});}
 
 } // namespace cemuextend::guest

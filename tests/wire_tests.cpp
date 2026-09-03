@@ -83,6 +83,14 @@ int main() {
     static_assert(static_cast<std::uint16_t>(wire::ServiceId::Ui) == 11);
     static_assert(static_cast<std::uint16_t>(wire::ServiceId::Timing) == 12);
     static_assert(static_cast<std::uint16_t>(wire::ServiceId::Media) == 13);
+    static_assert(static_cast<std::uint16_t>(wire::ServiceId::Microphone) == 14);
+    static_assert(static_cast<std::uint8_t>(wire::InputRecordType::TextAction) == 9);
+    static_assert(sizeof(wire::TextActionEventHeader) == 40);
+    static_assert(sizeof(wire::MicrophoneProbeResponse) == 12);
+    static_assert(sizeof(wire::MicrophoneOpenRequest) == 12);
+    static_assert(sizeof(wire::MicrophoneOpenResponse) == 16);
+    static_assert(sizeof(wire::MicrophoneReadRequest) == 8);
+    static_assert(sizeof(wire::MicrophoneReadResponse) == 24);
     static_assert(sizeof(wire::TimingFrameRatePayload) == 4);
     static_assert(sizeof(wire::UiCreateRequestHeader) == 20);
     static_assert(sizeof(wire::UiMessageHeader) == 20);

@@ -208,6 +208,13 @@ public:
                                              ResponseCallback callback);
     [[nodiscard]] wire::Error MediaClose(std::uint32_t handle,
                                          ResponseCallback callback = {});
+    [[nodiscard]] wire::Error MicrophoneProbe(ResponseCallback callback);
+    [[nodiscard]] wire::Error MicrophoneOpen(const wire::MicrophoneOpenRequest& request,
+                                             ResponseCallback callback);
+    [[nodiscard]] wire::Error MicrophoneRead(const wire::MicrophoneReadRequest& request,
+                                             ResponseCallback callback);
+    [[nodiscard]] wire::Error MicrophoneClose(std::uint32_t handle,
+                                              ResponseCallback callback = {});
 
 private:
     [[nodiscard]] std::uint64_t AddLifetimeObserver(std::function<void()> observer);

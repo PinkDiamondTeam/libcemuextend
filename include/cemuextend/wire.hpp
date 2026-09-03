@@ -48,6 +48,19 @@ struct Be16 {
     }
 };
 
+struct BeI16 {
+    Be16 value{};
+    constexpr BeI16() = default;
+    constexpr BeI16(std::int16_t input) : value(std::bit_cast<std::uint16_t>(input)) {}
+    constexpr BeI16& operator=(std::int16_t input) noexcept {
+        value = std::bit_cast<std::uint16_t>(input);
+        return *this;
+    }
+    [[nodiscard]] constexpr std::int16_t get() const noexcept {
+        return std::bit_cast<std::int16_t>(value.get());
+    }
+};
+
 struct Be32 {
     std::uint32_t storage{};
     constexpr Be32() = default;
@@ -109,11 +122,12 @@ inline constexpr bool IsWireType = std::is_standard_layout_v<T> &&
     std::is_trivially_copyable_v<T>;
 
 static_assert(sizeof(Be16) == 2);
+static_assert(sizeof(BeI16) == 2);
 static_assert(sizeof(Be32) == 4);
 static_assert(sizeof(Be64) == 8);
 static_assert(sizeof(BeI32) == 4);
 static_assert(sizeof(BeI64) == 8);
-static_assert(IsWireType<Be16> && IsWireType<Be32> && IsWireType<Be64> && IsWireType<BeI32> &&
+static_assert(IsWireType<Be16> && IsWireType<BeI16> && IsWireType<Be32> && IsWireType<Be64> && IsWireType<BeI32> &&
               IsWireType<BeI64>);
 
 enum class Error : std::int32_t {
@@ -147,6 +161,7 @@ enum class ServiceId : std::uint16_t {
     Ui = 11,
     Timing = 12,
     Media = 13,
+    Microphone = 14,
 };
 
 } // namespace cemuextend::wire

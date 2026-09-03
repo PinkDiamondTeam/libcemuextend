@@ -196,6 +196,18 @@ public:
     [[nodiscard]] wire::Error TimingGetFrameRate(ResponseCallback callback);
     [[nodiscard]] wire::Error TimingSetFrameRate(std::int32_t frequency,
                                                  ResponseCallback callback = {});
+    [[nodiscard]] wire::Error MediaProbe(ResponseCallback callback);
+    [[nodiscard]] wire::Error MediaOpen(const wire::MediaOpenRequest& request,
+                                        std::string_view url,
+                                        std::span<const std::byte> palette,
+                                        ResponseCallback callback);
+    [[nodiscard]] wire::Error MediaControl(const wire::MediaControlRequest& request,
+                                           ResponseCallback callback = {});
+    [[nodiscard]] wire::Error MediaStatus(std::uint32_t handle, ResponseCallback callback);
+    [[nodiscard]] wire::Error MediaReadFrame(const wire::MediaReadFrameRequest& request,
+                                             ResponseCallback callback);
+    [[nodiscard]] wire::Error MediaClose(std::uint32_t handle,
+                                         ResponseCallback callback = {});
 
 private:
     [[nodiscard]] std::uint64_t AddLifetimeObserver(std::function<void()> observer);

@@ -204,6 +204,19 @@ enum class HttpState : std::uint8_t {
     Failed = 2,
 };
 
+enum class MediaOperation : std::uint16_t {
+    Probe = 1,
+    Open = 2,
+    Control = 3,
+    Status = 4,
+    ReadFrame = 5,
+    Close = 6,
+};
+
+enum class MediaControl : std::uint8_t { Play = 1, Pause = 2, Seek = 3, Previous = 4, Next = 5, Stop = 6 };
+enum class MediaState : std::uint8_t { Opening = 0, Playing = 1, Paused = 2, Ended = 3, Failed = 4, Closed = 5 };
+enum class MediaFrameState : std::uint8_t { Pending = 0, Ready = 1, Superseded = 2, Ended = 3, Failed = 4 };
+
 enum class UiOperation : std::uint16_t {
     Create = 1,
     Close = 2,
@@ -726,6 +739,45 @@ struct HttpPollResponse {
     std::byte reserved{};
 };
 
+// Open is followed by urlBytes UTF-8 bytes and paletteEntries packed RGBA8 entries.
+struct MediaOpenRequest {
+    Be16 width;
+    Be16 height;
+    Be16 framesPerSecond;
+    Be16 paletteEntries;
+    Be32 urlBytes;
+    Be32 flags;
+    Be32 reserved0{};
+    Be32 reserved1{};
+};
+
+struct MediaOpenResponse { Be32 handle; Be32 playlistEntries; Be64 durationUs; };
+struct MediaControlRequest { Be32 handle; Be64 positionUs; std::uint8_t control{}; std::array<std::byte, 3> reserved{}; };
+struct MediaStatusRequest { Be32 handle; Be32 reserved{}; };
+struct MediaStatusResponse {
+    Be32 handle;
+    Be32 playlistIndex;
+    Be32 playlistEntries;
+    Be32 droppedFrames;
+    Be64 positionUs;
+    Be64 durationUs;
+    Be32 effectiveMilliFps;
+    BeI32 error;
+    std::uint8_t state{};
+    std::array<std::byte, 3> reserved{};
+};
+struct MediaReadFrameRequest { Be32 handle; Be32 frameId; Be32 offset; Be32 length; };
+struct MediaReadFrameResponse {
+    Be32 handle;
+    Be32 frameId;
+    Be32 totalBytes;
+    Be32 chunkBytes;
+    Be64 presentationTimeUs;
+    BeI32 error;
+    std::uint8_t state{};
+    std::array<std::byte, 3> reserved{};
+};
+
 struct FileStatPayload {
     Be64 size;
     Be64 modifiedTimeNs;
@@ -763,6 +815,13 @@ static_assert(sizeof(HttpStartRequest) == 16);
 static_assert(sizeof(HttpStartResponse) == 8);
 static_assert(sizeof(HttpPollRequest) == 16);
 static_assert(sizeof(HttpPollResponse) == 20);
+static_assert(sizeof(MediaOpenRequest) == 24);
+static_assert(sizeof(MediaOpenResponse) == 16);
+static_assert(sizeof(MediaControlRequest) == 16);
+static_assert(sizeof(MediaStatusRequest) == 8);
+static_assert(sizeof(MediaStatusResponse) == 44);
+static_assert(sizeof(MediaReadFrameRequest) == 16);
+static_assert(sizeof(MediaReadFrameResponse) == 32);
 static_assert(sizeof(UiCreateRequestHeader) == 20);
 static_assert(sizeof(UiCreateResponse) == 4);
 static_assert(sizeof(UiMessageHeader) == 20);

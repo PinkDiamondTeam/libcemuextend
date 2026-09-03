@@ -82,6 +82,7 @@ int main() {
     static_assert(sizeof(wire::DiagnosticsPayload) == 72);
     static_assert(static_cast<std::uint16_t>(wire::ServiceId::Ui) == 11);
     static_assert(static_cast<std::uint16_t>(wire::ServiceId::Timing) == 12);
+    static_assert(static_cast<std::uint16_t>(wire::ServiceId::Media) == 13);
     static_assert(sizeof(wire::TimingFrameRatePayload) == 4);
     static_assert(sizeof(wire::UiCreateRequestHeader) == 20);
     static_assert(sizeof(wire::UiMessageHeader) == 20);

@@ -171,6 +171,8 @@ enum class WindowOperation : std::uint16_t {
     Get = 1,
     SetPointerPolicy = 2,
     GetPointerPolicy = 3,
+    SetFullscreen = 4,
+    SetPauseOnFocusLoss = 5,
 };
 enum class WindowEvent : std::uint16_t { Changed = 1 };
 enum class WindowState : std::uint16_t { Snapshot = 1 };
@@ -718,6 +720,11 @@ struct WindowStatePayload {
     std::array<std::byte, 2> reserved{};
 };
 
+struct WindowBooleanPayload {
+    std::uint8_t enabled{};
+    std::array<std::byte, 3> reserved{};
+};
+
 struct DiagnosticsPayload {
     Be32 hostHeartbeat;
     Be32 sessionState;
@@ -886,6 +893,7 @@ static_assert(sizeof(RawInputStateHeader) == 24);
 static_assert(sizeof(PhysicalControllerState) == 36);
 static_assert(sizeof(ObservedVpadState) == 60);
 static_assert(sizeof(WindowStatePayload) == 28);
+static_assert(sizeof(WindowBooleanPayload) == 4);
 static_assert(sizeof(DiagnosticsPayload) == 72);
 static_assert(sizeof(CaptureOpenResponse) == 24);
 static_assert(sizeof(HttpStartRequest) == 16);
@@ -941,6 +949,7 @@ static_assert(IsWireType<RawInputStateHeader>);
 static_assert(IsWireType<PhysicalControllerState>);
 static_assert(IsWireType<ObservedVpadState>);
 static_assert(IsWireType<WindowStatePayload>);
+static_assert(IsWireType<WindowBooleanPayload>);
 static_assert(IsWireType<DiagnosticsPayload>);
 static_assert(IsWireType<CaptureOpenResponse>);
 static_assert(IsWireType<HttpStartRequest>);

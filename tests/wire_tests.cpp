@@ -66,6 +66,9 @@ int main() {
     static_assert(sizeof(wire::TextCompositionEventHeader) == 60);
     static_assert(sizeof(wire::MouseEventPayloadV2) == 76);
     static_assert(sizeof(wire::PointerPolicyPayload) == 8);
+    static_assert(sizeof(wire::WindowBooleanPayload) == 4);
+    static_assert(static_cast<std::uint16_t>(wire::WindowOperation::SetFullscreen) == 4);
+    static_assert(static_cast<std::uint16_t>(wire::WindowOperation::SetPauseOnFocusLoss) == 5);
     static_assert(sizeof(wire::InputReadRequestV3) == 24);
     static_assert(sizeof(wire::InputSnapshotV3Header) == 168);
     static_assert(sizeof(wire::InputRecordV3) == 36);

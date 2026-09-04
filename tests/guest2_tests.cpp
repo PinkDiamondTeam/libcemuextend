@@ -569,8 +569,26 @@ void TestPointerGuestMethods() {
             CHECK(payload.empty());
             gotPolicy = true;
         }) == wire::Error::Ok);
+    bool setFullscreen{};
+    CHECK(client.WindowSetFullscreen(true,
+        [&](wire::Status status, std::span<const std::byte> payload) {
+            CHECK(status == wire::Status::Ok);
+            CHECK(payload.size() == sizeof(wire::WindowBooleanPayload));
+            const auto* value = reinterpret_cast<const wire::WindowBooleanPayload*>(payload.data());
+            CHECK(value->enabled == 1);
+            setFullscreen = true;
+        }) == wire::Error::Ok);
+    bool setPauseOnFocusLoss{};
+    CHECK(client.WindowSetPauseOnFocusLoss(true,
+        [&](wire::Status status, std::span<const std::byte> payload) {
+            CHECK(status == wire::Status::Ok);
+            CHECK(payload.size() == sizeof(wire::WindowBooleanPayload));
+            const auto* value = reinterpret_cast<const wire::WindowBooleanPayload*>(payload.data());
+            CHECK(value->enabled == 1);
+            setPauseOnFocusLoss = true;
+        }) == wire::Error::Ok);
     client.Pump();
-    CHECK(setPolicy && gotMouse && gotPolicy);
+    CHECK(setPolicy && gotMouse && gotPolicy && setFullscreen && setPauseOnFocusLoss);
     client.Shutdown();
 }
 

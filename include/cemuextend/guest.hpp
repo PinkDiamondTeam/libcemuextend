@@ -188,6 +188,10 @@ public:
     [[nodiscard]] wire::Error WindowSetPointerPolicy(const wire::PointerPolicyPayload& policy,
                                                       ResponseCallback callback = {});
     [[nodiscard]] wire::Error WindowGetPointerPolicy(ResponseCallback callback);
+    [[nodiscard]] wire::Error WindowSetFullscreen(bool enabled,
+                                                   ResponseCallback callback = {});
+    [[nodiscard]] wire::Error WindowSetPauseOnFocusLoss(bool enabled,
+                                                        ResponseCallback callback = {});
     [[nodiscard]] wire::Error CaptureOpen(bool drc, ResponseCallback callback);
     [[nodiscard]] wire::Error CaptureRead(std::uint32_t handle, std::uint32_t offset,
                                           ResponseCallback callback);

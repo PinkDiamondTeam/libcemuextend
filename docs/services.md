@@ -14,7 +14,7 @@ services and a generic `Send()` path for the complete wire protocol.
 | 4 | Configuration | get, set, delete, and paginated list | none |
 | 5 | File | stat, list, read, write, mkdir, remove, rename | `read` and/or `write` |
 | 6 | Clipboard | get and set UTF-8 text | `clipboard` |
-| 7 | Window | state and pointer policy | none |
+| 7 | Window | state, pointer policy, fullscreen, and focus-pause policy | `write` for host window changes |
 | 8 | Capture | open, stream-read, and close TV/DRC capture | `capture` |
 | 9 | Diagnostics | host/session statistics and active graphics API | none |
 | 10 | HTTP | wire structures; use generic `Send()` | `network` |
@@ -103,6 +103,14 @@ The window service reports TV/DRC dimensions, DPI scale, focus, and fullscreen
 state. Pointer policy selects cursor shape, surface, and default, visible,
 hidden, or captured-relative behavior. Subscribe to Window events for state
 changes.
+
+`WindowSetFullscreen()` requests the explicit fullscreen state rather than a
+toggle, so retrying the same request is idempotent. `WindowSetPauseOnFocusLoss()`
+sets a session-scoped policy. The host pauses while it is unfocused when at
+least one authorized session enables that policy, and releases only the pause
+owned by this policy when focus returns or the last enabling session closes.
+Both operations require Window `write` permission and echo a
+`WindowBooleanPayload` on success.
 
 ## Capture
 
